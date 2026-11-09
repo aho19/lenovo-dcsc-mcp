@@ -12,8 +12,8 @@ pricing — that is verified, not assumed.
 ## Install as a Claude Code plugin
 
 ```bash
-claude plugin marketplace add leuquim/lenovo-architect
-claude plugin install lenovo-dcsc@lenovo-architect
+claude plugin marketplace add leuquim/architect-tools
+claude plugin install lenovo-dcsc@architect-tools
 ```
 
 Not affiliated with or endorsed by Lenovo. Prices are DCSC list prices as returned by the public configurator.
