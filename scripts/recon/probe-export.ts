@@ -133,9 +133,7 @@ function extractField(detail: string): string | undefined {
 }
 
 async function main(): Promise<void> {
-  const rawPath =
-    process.argv[2] ??
-    '/tmp/claude-1000/-home-miquel-projects-lenovo-dcsc/77c5d462-a1d3-4a65-9b71-41632bf9dd2b/scratchpad/launch.json';
+  const rawPath = process.argv[2] ?? '/tmp/dcsc-launch.json';
   const raw = JSON.parse(readFileSync(rawPath, 'utf8')) as Record<string, unknown>;
   const id = 'US__probe-0';
   const code = String(raw.sliceCtoCode ?? '7D73CTO1WW');

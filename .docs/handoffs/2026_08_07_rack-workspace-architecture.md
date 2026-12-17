@@ -3,7 +3,7 @@
 > Historical handoff, superseded by [current context](../context.md) and the October finding audit. The next steps and blocked rack-export claim below describe the earlier state.
 
 **Created:** 2026-08-07
-**Source session cwd:** /home/miquel/projects/lenovo-dcsc
+**Source session cwd:** /path/to/lenovo-dcsc-mcp
 **Status:** in-progress
 
 ## Next task
@@ -130,7 +130,7 @@ single-config model until it limps through the rack case. Expect to change
 - **Nothing is committed.** `git status` is entirely untracked; the repo was
   `git init`-ed but has no commits. Consider an initial commit before refactoring.
 - The MCP server is registered at **user scope**:
-  `claude mcp add lenovo-dcsc --scope user -- node /home/miquel/projects/lenovo-dcsc/dist/mcp/server.js`.
+  `claude mcp add lenovo-dcsc --scope user -- node /path/to/lenovo-dcsc-mcp/dist/mcp/server.js`.
   It runs the **built** `dist/`, so `npm run build` is required before a restart
   picks up changes.
 - Verification: `npm test` (27 offline), `npx tsx scripts/conformance.ts`

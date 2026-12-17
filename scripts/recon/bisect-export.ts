@@ -44,12 +44,8 @@ async function attempt(data: Record<string, unknown>): Promise<{ status: number;
 }
 
 async function main(): Promise<void> {
-  const raw = JSON.parse(
-    readFileSync(
-      '/tmp/claude-1000/-home-miquel-projects-lenovo-dcsc/77c5d462-a1d3-4a65-9b71-41632bf9dd2b/scratchpad/launch.json',
-      'utf8',
-    ),
-  ) as Record<string, unknown>;
+  const rawPath = process.argv[2] ?? '/tmp/dcsc-launch.json';
+  const raw = JSON.parse(readFileSync(rawPath, 'utf8')) as Record<string, unknown>;
   const id = 'US__bisect-0';
   const code = String(raw.sliceCtoCode);
   const reduced = reduceConfiguration(raw, id);
