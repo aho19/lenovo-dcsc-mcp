@@ -72,7 +72,7 @@ model number …".
 Requires Node.js 22 or newer (Node 24 recommended), npm, Git, and access to this private repository. This is an unofficial integration and runs locally over stdio; no shared hosted service or Lenovo API key is required for the supported anonymous workflows.
 
 ```bash
-git clone git@github.com:leuquim/lenovo-dcsc-mcp.git
+git clone git@github.com:aho19/lenovo-dcsc-mcp.git
 cd lenovo-dcsc-mcp
 npm ci
 npm run build

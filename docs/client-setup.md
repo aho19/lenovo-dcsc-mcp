@@ -5,17 +5,17 @@ own Node.js process; there is no HTTP listener and no Lenovo or OpenAI API key t
 configure. The process needs outbound HTTPS access to `dcsc.lenovo.com`.
 
 The examples below use the private repository
-`leuquim/lenovo-dcsc-mcp`. Ask the repository owner for access before cloning.
+`aho19/lenovo-dcsc-mcp`. Ask the repository owner for access before cloning.
 
 ## Install and verify
 
 Node.js 22 or newer and Git are required. Clone with either GitHub CLI or SSH:
 
 ```bash
-gh repo clone leuquim/lenovo-dcsc-mcp
+gh repo clone aho19/lenovo-dcsc-mcp
 cd lenovo-dcsc-mcp
 
-# Or: git clone git@github.com:leuquim/lenovo-dcsc-mcp.git
+# Or: git clone git@github.com:aho19/lenovo-dcsc-mcp.git
 
 npm ci
 npm run build
