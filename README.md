@@ -9,12 +9,7 @@ DCSC ships only as a browser SPA. This server talks to the same same-origin
 JSON API the SPA uses. **No Lenovo login is required** for catalog, launch and
 pricing — that is verified, not assumed.
 
-## Install as a Claude Code plugin
-
-```bash
-claude plugin marketplace add leuquim/architect-tools
-claude plugin install lenovo-dcsc@architect-tools
-```
+See [docs/client-setup.md](docs/client-setup.md) for standalone MCP setup in Claude Code, Claude Desktop, and Codex.
 
 Not affiliated with or endorsed by Lenovo. Prices are DCSC list prices as returned by the public configurator.
 
