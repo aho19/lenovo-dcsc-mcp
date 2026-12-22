@@ -9,7 +9,7 @@ import {
   stagePciWizardChange,
   acceptPciWizardValidation,
   withPciWizardOption,
-  type PciWizardChange,
+  type PciWizardChange, type PciWizardEdit,
 } from '../domain/pciWizard.js';
 import { serializeSections } from '../domain/dcscWire.js';
 import { reconfigureStorageConnectionNetwork, type StorageNetworkChanges } from '../domain/storagePreferences.js';
@@ -122,34 +122,39 @@ export function inspectPciWizard(rt: Runtime, handle: string, expectedWorkspaceR
     affectedConfigurationIds: group.memberIds, options };
 }
 
-export async function setPciWizard(rt: Runtime, handle: string, change: PciWizardChange, expectedWorkspaceRevision: number, ctx: RequestCtx) {
+export async function setPciWizard(rt: Runtime, handle: string, edit: PciWizardEdit, expectedWorkspaceRevision: number, ctx: RequestCtx) {
   const resolved = requireConfiguration(rt.sessions, handle, 'PCI wizard requires one configuration handle.');
   const id = resolved.session.configurationId;
   await rt.sessions.transact(resolved.workspace.id, { expectedRevision: expectedWorkspaceRevision, remoteApplied: true,
     actionHistory: updateHistoryFactory(id) }, async workspace => {
     const group = linkedGroup(workspace, id);
     const members = linkedMembers(workspace, group);
-    const staged = members.map(session => ({ session, ...stagePciWizardChange(session.raw, change) }));
     const requestCtx = { ...ctx, locale: workspace.locale, solution: workspace.solution };
-    await Promise.all(staged.map(async item => {
-      let option = item.option;
-      if (item.operate) {
-        const response = await rt.http.send({ endpoint: 'pci_wizard_validate_slot', method: 'POST',
-          path: '/pci_wizard/validate/additional/slot',
-          query: { ctoCode: String(item.session.raw.sliceCtoCode ?? item.session.raw.ctoCode ?? item.session.raw.code), _request: 'web' },
-          body: { kind: 'json', value: { pciWizardOption: option,
-            sections: serializeSections(item.session.raw).filter(section => section.subTabTitle !== 'Riser Card'),
-            operate: item.operate, language: workspace.locale.language } },
-          responseKind: 'json', timeoutClass: 'interactive', ctx: requestCtx });
-        option = acceptPciWizardValidation(option, response.raw, item.operate);
-      }
-      item.session.raw = withPciWizardOption(item.session.raw, item.options, option);
-      rebuildDerived(item.session, workspace);
-    }));
+    const changes: PciWizardChange[] = edit.rows
+      ? edit.rows.map(row => ({ optionId: edit.optionId, ...row })) : [{ optionId: edit.optionId }];
+    // Every row is validated on its own, as on the website; one derive then covers them all.
+    for (const change of changes) {
+      const staged = members.map(session => ({ session, ...stagePciWizardChange(session.raw, change) }));
+      await Promise.all(staged.map(async item => {
+        let option = item.option;
+        if (item.operate) {
+          const response = await rt.http.send({ endpoint: 'pci_wizard_validate_slot', method: 'POST',
+            path: '/pci_wizard/validate/additional/slot',
+            query: { ctoCode: String(item.session.raw.sliceCtoCode ?? item.session.raw.ctoCode ?? item.session.raw.code), _request: 'web' },
+            body: { kind: 'json', value: { pciWizardOption: option,
+              sections: serializeSections(item.session.raw).filter(section => section.subTabTitle !== 'Riser Card'),
+              operate: item.operate, language: workspace.locale.language } },
+            responseKind: 'json', timeoutClass: 'interactive', ctx: requestCtx });
+          option = acceptPciWizardValidation(option, response.raw, item.operate);
+        }
+        item.session.raw = withPciWizardOption(item.session.raw, item.options, option);
+      }));
+    }
+    for (const member of members) rebuildDerived(member, workspace);
     await configureDraft(rt, members.find(s => s.configurationId === id)!, [], requestCtx, workspace);
     for (const member of members) {
       const active = pciWizardOptions(member.raw).filter(option => option['activate'] === true);
-      if (active.length !== 1 || active[0]!['configId'] !== change.optionId) {
+      if (active.length !== 1 || active[0]!['configId'] !== edit.optionId) {
         throw new Error('Lenovo did not retain the selected PCI wizard option; the local edit was not committed.');
       }
     }

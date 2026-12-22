@@ -227,8 +227,7 @@ describe('MCP tool annotations, definition budget, workflow resource, handles an
         wizard: 'pci',
         expectedRevision: workspace.revision,
         optionId: '1P Rear5-a',
-        rowId: '2',
-        enabled: true,
+        rows: [{ rowId: '2', enabled: true }],
       },
     });
     expect(mutateRes.isError).toBeFalsy();

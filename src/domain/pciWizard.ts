@@ -4,11 +4,19 @@ import { type Obj, objectOrEmpty } from '../util/coerce.js';
 
 const rows = (value: unknown): Obj[] => Array.isArray(value) ? value.map(objectOrEmpty) : [];
 
-export interface PciWizardChange {
+export interface PciWizardRowChange {
+  rowId: string;
+  enabled?: boolean | undefined;
+  slotCodes?: string[] | undefined;
+}
+
+/** One checkbox or slot click, as the website sends it. */
+export type PciWizardChange = { optionId: string } & Partial<PciWizardRowChange>;
+
+export interface PciWizardEdit {
   optionId: string;
-  rowId?: string;
-  enabled?: boolean;
-  slotCodes?: string[];
+  /** Applied in order; each is validated by DCSC against the result of the one before. */
+  rows?: PciWizardRowChange[] | undefined;
 }
 
 /** Native initPciWizardOptions: retain catalog metadata and initialize UI selections. */

@@ -152,8 +152,8 @@ Unconfigured selections are kept across derivation and exported as separate line
 (`reference-unconfigured`); edit them with `dcsc_launch` and `dcsc_configure`.
 
 **PCI risers use the native wizard.** Discover choices with `dcsc_wizard_get`, then
-`dcsc_wizard_set` with the workspace revision, option ID and optional row/slot
-choices. Ordinary riser feature edits are rejected because Lenovo can silently
+`dcsc_wizard_set` with the workspace revision, option ID and optional riser `rows`
+(several rows go in one call, applied in order). Ordinary riser feature edits are rejected because Lenovo can silently
 discard them (`pci-wizard`, `pci-wizard-linked`).
 
 **Storage wizard.** `dcsc_wizard_get` shows option IDs, groups, feature codes and
@@ -167,7 +167,8 @@ choose parts (`storage-wizard`, `storage-wizard-raid`, `storage-wizard-sr850`).
 
 **Power.** `dcsc_power_get` lists voltage IDs and policy values; `dcsc_power_set`
 saves them with the returned workspace revision. `loadFactor` is the slider
-percentage; reported utilization is calculated. Export warns for nondefault load
+percentage; reported utilization is calculated. Voltage can be set even when DCSC
+gives no figures yet, for example when 1300W power supplies fail at the default 115V. Export warns for nondefault load
 factors.
 
 **Cabling.** Auto-connect counts are not a completeness verdict: check
