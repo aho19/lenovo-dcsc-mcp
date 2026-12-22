@@ -310,71 +310,126 @@ export async function placeInRack(rt: Runtime, sessionHandle: string,
 /** Places a configuration in a rack on a transaction draft; callers own the transaction. */
 async function placeInRackDraft(rt: Runtime, ws: WorkspaceSession,
   opts: { rackId: string; sessionId: string; position?: number | undefined; ctx: RequestCtx }): Promise<LayoutResult> {
-  const aliasTemplateId = storagePhysicalTemplateIds(ws).get(opts.sessionId);
-  const target = ws.configurations.get(opts.sessionId) ?? [...ws.configurations.values()].find((session) =>
-    session.configurationId === (aliasTemplateId ?? opts.sessionId));
-  if (!target) throw new Error(`Configuration or physical item ${opts.sessionId} does not belong to this workspace.`);
-  if (!aliasTemplateId && managedStorageComponentIds(ws.serverState).has(target.configurationId)) {
-    throw new Error('Use dcsc_storage_set to instantiate a managed storage template. To move an existing instance, pass its physical ID from dcsc_workspace_get.');
-  }
-  const physicalId = aliasTemplateId ? opts.sessionId : target.configurationId;
-  if (opts.position !== undefined && (!Number.isInteger(opts.position) || opts.position < 1)) {
-    throw new Error('Rack position must be a positive integer.');
-  }
-  if (ws.rackArea.some((rack) => rack.id === target.configurationId)) {
-    throw new Error('A rack cabinet cannot be placed inside another rack.');
-  }
+  return placeManyInRackDraft(rt, ws, { placements: [opts], ctx: opts.ctx });
+}
 
-  const productCode = target.reduced.sliceCtoCode;
-  const envelopes = await fetchEnvelopes(
-    rt.http,
-    { ...opts.ctx, locale: ws.locale, solution: ws.solution },
-    [buildEnvelopeRequest(target.raw)],
-  );
-  const envelope = envelopes.get(productCode.toUpperCase());
-  if (!envelope) {
-    throw new Error(`DCSC returned no physical data for ${productCode}.`);
-  }
+export type RackPlacement = { rackId: string; sessionId: string; position?: number | undefined };
 
-  const rackIndex = ws.rackArea.findIndex((r) => String(r['id']) === opts.rackId);
-  if (rackIndex < 0) {
-    throw new Error(`Rack ${opts.rackId} not found in this workspace. Add one with dcsc_rack_add.`);
-  }
+/** Most items one batched placement accepts; DCSC validates the whole layout in one request either way. */
+export const MAX_BATCH_PLACEMENTS = 100;
 
-  const previous = detachPhysicalItem(ws, physicalId);
-  if (previous?.lock === true) throw new Error('This physical item is locked. Unlock it before moving.');
-  const rack = ws.rackArea[rackIndex]!;
-  const existing = (rack['rackItems'] as RackObject[] | undefined) ?? [];
-  // Position 1 is a common default that most products reject; when the
-  // caller does not care, hand the decision to DCSC's arranger.
-  const position = opts.position ?? 1;
-  const item = previous
-    ? { ...previous, position, endPosition: position + Number(previous.size ?? envelope.sizeU) - 1 }
-    : buildRackItem(envelope, physicalId, position, 1);
-  if (opts.position !== undefined) {
-    const end = Number(item.endPosition);
-    if (Number(rack.size) > 0 && end > Number(rack.size)) throw new Error('Placement extends beyond the rack capacity.');
-    if (Array.isArray(rack.lockedSpace) && rack.lockedSpace.some(value =>
-      typeof value === 'number' && value >= position && value <= end)) {
-      throw new Error('Placement overlaps locked rack space. Unlock that U position or choose another location.');
+/**
+ * Places or moves several items with one layout round trip: one envelope
+ * lookup, then a single customize/derive/customize sequence for the batch,
+ * the same sequence a CFXML import uses for its whole layout. Every
+ * placement must be accepted or nothing is committed.
+ */
+export async function placeManyInRack(rt: Runtime, sessionHandle: string,
+  opts: { placements: RackPlacement[]; expectedRevision?: number | undefined; ctx: RequestCtx }): Promise<LayoutResult> {
+  const ids = opts.placements.map(placement => placement.sessionId);
+  return rt.sessions.transact(workspaceId(rt, sessionHandle), {
+    expectedRevision: opts.expectedRevision,
+    remoteApplied: true,
+    actionHistory: (before, after) => ids.flatMap(id => {
+      const event = moveHistoryFactory(id)(before, after);
+      return event === undefined ? [] : Array.isArray(event) ? event : [event];
+    }),
+  }, ws => placeManyInRackDraft(rt, ws, opts));
+}
+
+async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
+  opts: { placements: RackPlacement[]; ctx: RequestCtx }): Promise<LayoutResult> {
+  if (opts.placements.length === 0) throw new Error('Give at least one placement.');
+  if (opts.placements.length > MAX_BATCH_PLACEMENTS) {
+    throw new Error(`At most ${MAX_BATCH_PLACEMENTS} placements per call.`);
+  }
+  const resolved = opts.placements.map((placement) => {
+    const aliasTemplateId = storagePhysicalTemplateIds(ws).get(placement.sessionId);
+    const target = ws.configurations.get(placement.sessionId) ?? [...ws.configurations.values()].find((session) =>
+      session.configurationId === (aliasTemplateId ?? placement.sessionId));
+    if (!target) throw new Error(`Configuration or physical item ${placement.sessionId} does not belong to this workspace.`);
+    if (!aliasTemplateId && managedStorageComponentIds(ws.serverState).has(target.configurationId)) {
+      throw new Error('Use dcsc_storage_set to instantiate a managed storage template. To move an existing instance, pass its physical ID from dcsc_workspace_get.');
     }
-    if (existing.some((other) => position <= Number(other.position) + Number(other.size ?? 1) - 1
-      && end >= Number(other.position))) throw new Error('Placement overlaps an existing item. Choose free U positions.');
+    if (placement.position !== undefined && (!Number.isInteger(placement.position) || placement.position < 1)) {
+      throw new Error('Rack position must be a positive integer.');
+    }
+    if (ws.rackArea.some((rack) => rack.id === target.configurationId)) {
+      throw new Error('A rack cabinet cannot be placed inside another rack.');
+    }
+    if (!ws.rackArea.some((r) => String(r['id']) === placement.rackId)) {
+      throw new Error(`Rack ${placement.rackId} not found in this workspace. Add one with dcsc_rack_add.`);
+    }
+    return { ...placement, target, physicalId: aliasTemplateId ? placement.sessionId : target.configurationId };
+  });
+  const batched = (entry: { sessionId: string }, message: string): string =>
+    resolved.length === 1 ? message : `${entry.sessionId}: ${message}`;
+  const duplicate = resolved.find((entry, index) =>
+    resolved.findIndex(other => other.physicalId === entry.physicalId) !== index);
+  if (duplicate) throw new Error(`${duplicate.sessionId} appears more than once in this batch.`);
+
+  // One envelope lookup for every distinct product in the batch.
+  const requests = new Map<string, ReturnType<typeof buildEnvelopeRequest>>();
+  for (const entry of resolved) {
+    const request = buildEnvelopeRequest(entry.target.raw);
+    requests.set(request.code.toUpperCase(), request);
+  }
+  const envelopes = await fetchEnvelopes(rt.http, { ...opts.ctx, locale: ws.locale, solution: ws.solution },
+    [...requests.values()]);
+
+  for (const entry of resolved) {
+    const productCode = entry.target.reduced.sliceCtoCode;
+    const envelope = envelopes.get(productCode.toUpperCase());
+    if (!envelope) throw new Error(`DCSC returned no physical data for ${productCode}.`);
+
+    const previous = detachPhysicalItem(ws, entry.physicalId);
+    if (previous?.lock === true) throw new Error(batched(entry, 'This physical item is locked. Unlock it before moving.'));
+    const rackIndex = ws.rackArea.findIndex((r) => String(r['id']) === entry.rackId);
+    const rack = ws.rackArea[rackIndex]!;
+    const existing = (rack['rackItems'] as RackObject[] | undefined) ?? [];
+    // Position 1 is a common default that most products reject; when the
+    // caller does not care, hand the decision to DCSC's arranger.
+    const position = entry.position ?? 1;
+    const item = previous
+      ? { ...previous, position, endPosition: position + Number(previous.size ?? envelope.sizeU) - 1 }
+      : buildRackItem(envelope, entry.physicalId, position, 1);
+    if (entry.position !== undefined) {
+      const end = Number(item.endPosition);
+      if (Number(rack.size) > 0 && end > Number(rack.size)) throw new Error(batched(entry, 'Placement extends beyond the rack capacity.'));
+      if (Array.isArray(rack.lockedSpace) && rack.lockedSpace.some(value =>
+        typeof value === 'number' && value >= position && value <= end)) {
+        throw new Error(batched(entry, 'Placement overlaps locked rack space. Unlock that U position or choose another location.'));
+      }
+      if (existing.some((other) => other.position !== undefined && position <= Number(other.position) + Number(other.size ?? 1) - 1
+        && end >= Number(other.position) && !isUnpositionedBatchItem(other, resolved))) {
+        throw new Error(batched(entry, 'Placement overlaps an existing item. Choose free U positions.'));
+      }
+    }
+    const next = [...ws.rackArea];
+    next[rackIndex] = { ...rack, rackItems: [...existing, item] };
+    ws.rackArea = next;
   }
 
-  const nextRack = { ...rack, rackItems: [...existing, item] };
-  const next = [...ws.rackArea];
-  next[rackIndex] = nextRack;
-
-  const result = await syncLayout(rt, ws, next, opts.ctx, {
-    autoArrange: opts.position === undefined,
+  const result = await syncLayout(rt, ws, ws.rackArea, opts.ctx, {
+    autoArrange: resolved.some(entry => entry.position === undefined),
   });
-  const accepted = result.racks.find((entry) => entry.id === opts.rackId)?.items
-    .find((entry) => entry.id === physicalId);
-  if (!accepted || (opts.position !== undefined && accepted.position !== opts.position)) {
-    throw new Error('DCSC did not accept the requested rack placement. Workspace was not changed.');
+  const rejected = resolved.filter((entry) => {
+    const accepted = result.racks.find((rack) => rack.id === entry.rackId)?.items
+      .find((item) => item.id === entry.physicalId);
+    return !accepted || (entry.position !== undefined && accepted.position !== entry.position);
+  });
+  if (rejected.length) {
+    throw new Error(resolved.length === 1
+      ? 'DCSC did not accept the requested rack placement. Workspace was not changed.'
+      : `DCSC did not accept the requested rack placement of ${rejected.map(entry => entry.sessionId).join(', ')}. ` +
+        'Workspace was not changed.');
   }
   return result;
+}
+
+/** Items of this batch without a requested U are staged at U1 for DCSC to arrange, so they never block a requested U. */
+function isUnpositionedBatchItem(item: RackObject, batch: Array<{ physicalId: string; position?: number | undefined }>): boolean {
+  return batch.some(entry => entry.position === undefined && entry.physicalId === item.id);
 }
 
 /** Website Add Node -> Already Configured Nodes -> As Copy. */

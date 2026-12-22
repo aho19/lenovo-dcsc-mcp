@@ -3,7 +3,7 @@ import { modesContaining, launch, configure, loadUnconfigured, setUnconfigured, 
 import { inspectAutoFix, autoFix, validate, validationJobs, diffSessions } from '../app/validation.js';
 import { inspectStorageWizard, setStorageWizard, inspectPciWizard, setPciWizard, inspectWorkspacePowerControls, setPowerControls, placeStorageNetwork, openStorageController, openStorageSwitch, assignStorageNetwork, addStorageNetwork, editStorageNetwork, reconfigureStorageNetwork, setNetworkPreferences } from '../app/storage.js';
 import { assertTrustedWorkspace, proposeReconciliation, reconciliationProposal, acceptReconciliation } from '../app/reconciliation.js';
-import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
+import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, placeManyInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
 import { runAutoConnect, inspectManualCabling, inspectManualCableChoices, createNativeManualCabling, inspectNativeManualCabling, editManualCabling, inspectCabling, applyCablingChanges, applyTopology } from '../app/cabling.js';
 import { Runtime } from '../app/runtime.js';
 
@@ -199,6 +199,10 @@ export class DcscService extends Runtime {
 
   placeInRack(...args: AppArgs<typeof placeInRack>): ReturnType<typeof placeInRack> {
     return placeInRack(this, ...args);
+  }
+
+  placeManyInRack(...args: AppArgs<typeof placeManyInRack>): ReturnType<typeof placeManyInRack> {
+    return placeManyInRack(this, ...args);
   }
 
   editLayout(...args: AppArgs<typeof editLayout>): ReturnType<typeof editLayout> {
