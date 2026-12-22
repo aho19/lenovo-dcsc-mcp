@@ -1,3 +1,4 @@
+import { describeSupply } from './supplyStatus.js';
 /**
  * Queries Lenovo DCSC upstream POST /ctos/featureDetails for full spec details,
  * lifecycle dates, shipping lead times, commercial flags, and pricing.
@@ -31,42 +32,19 @@ export async function fetchUpstreamFeatureDetails(http, ctx, ctoCode, sessionId,
     }
     return list[0]?.features ?? [];
 }
-const FAR_FUTURE = '2999';
-function checkWithdrawn(date) {
-    if (!date || date.startsWith(FAR_FUTURE))
-        return false;
-    return new Date(date).getTime() < Date.now();
-}
-/**
- * Summarizes an upstream feature detail into structured specs.
- */
+const NO_WITHDRAWAL_YEAR = '2999';
 export function summarizeFeatureSpec(detail) {
+    const hasWithdrawalDate = detail.withdrawnDate && !detail.withdrawnDate.startsWith(NO_WITHDRAWAL_YEAR);
     return {
         code: detail.code,
-        ...(detail.displayCode ? { displayCode: detail.displayCode } : {}),
-        ...(detail.category ? { category: detail.category } : {}),
         description: detail.description,
-        lifecycle: {
-            announceDate: detail.announceDate,
-            withdrawnDate: detail.withdrawnDate,
-            isWithdrawn: checkWithdrawn(detail.withdrawnDate),
-        },
-        supply: {
-            shippingStatus: detail.shippingStatus,
-            shipDate: detail.shipDate,
-        },
-        commercial: {
-            topChoice: Boolean(detail.topChoice),
-            recommendedFeature: Boolean(detail.recommendedFeature),
-            marketingTag: Array.isArray(detail.marketingTag) ? detail.marketingTag : [],
-            eccnRestricted: Boolean(detail.eccnRestricted),
-        },
-        pricing: {
-            unitPrice: detail.unitPrice,
-            prices: detail.prices,
-            specialBid: detail.specialBid,
-        },
-        ...(detail.attributeMap ? { attributes: detail.attributeMap } : {}),
+        supply: describeSupply(detail.shippingStatus),
+        ...(detail.announceDate ? { announced: detail.announceDate } : {}),
+        ...(hasWithdrawalDate ? { withdraws: detail.withdrawnDate } : {}),
+        ...(detail.topChoice ? { topChoice: true } : {}),
+        ...(detail.recommendedFeature ? { recommended: true } : {}),
+        ...(detail.marketingTag?.length ? { marketingTags: detail.marketingTag } : {}),
+        ...(detail.specialBid ? { specialBid: true } : {}),
     };
 }
 //# sourceMappingURL=featureDetails.js.map

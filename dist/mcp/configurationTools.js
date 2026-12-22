@@ -1,33 +1,46 @@
 import { z } from 'zod';
 import { configurationRuleVersions, explainConfiguration, } from '../app/configurationView.js';
-import { featureSpecs, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
+import { featureSpecs, findInOtherModes, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
 import { applySelections } from '../app/launch.js';
 import { assertWorkspaceRevision, linkedGroup } from '../app/serviceHelpers.js';
-import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+import { PAGE_BYTE_BUDGET, RESPONSE_BYTE_BUDGET } from '../config/constants.js';
+import { logger } from '../http/trace.js';
+import { errorMessage } from '../util/coerce.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
 import { resolveSection, searchFeatures } from '../model/index.js';
-import { projectConfigurationErrors, projectFeatureDetail, projectOptions, projectResourceTrackers, projectSummary, projectTab, } from '../model/project.js';
+import { projectConfigurationErrors, projectFeatureDetail, projectOptions, projectResourceTrackers, projectSummary, projectTab, formatConstraints, summarizeRuleErrors, } from '../model/project.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { requireSession, writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
+const MAX_REPORTED_RULE_ERRORS = 5;
+const MAX_LOOKUPS = 8;
+/** One text, or several to look up in the same call. */
+const lookup = z.union([z.string(), z.array(z.string()).min(1).max(MAX_LOOKUPS)]).optional();
 const expectedRevision = z.number().int().min(1).optional().describe('Workspace revision.');
+function missingPartHint(solutionMode, checkedOtherModes) {
+    return `No option matches every search term in ${solutionMode} mode. ` + (checkedOtherModes
+        ? 'offeredIn lists the other solution modes of this product that have the part: relaunch with that solutionMode. Codes already found stay the same. An empty list means no mode has it.'
+        : 'Other solution modes could not be checked: dcsc_search kind products lists the modes of a product in availableIn.');
+}
+/** Reported with a price when DCSC refused the recalculation that follows a launch. */
+const NOT_RECALCULATED = 'DCSC could not recalculate this launch, so the price and default parts may be wrong. A successful dcsc_configure corrects them.';
 export function registerConfigurationTools(server, service) {
     server.registerTool('dcsc_configuration_get', {
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
         title: 'Read a configuration',
-        description: 'Reads one configuration: summary and tabs, options (search, tab or section), selected parts, feature detail, rule errors, resource tracker (slot and bay occupancy), DCSC rule changes, recommendations or rule versions.',
+        description: 'Reads one configuration: summary, options (search, tab or section; rows are grouped by the section id dcsc_configure takes), selected parts, feature detail (attributes, every section offering the part), rule errors, resource tracker (slot and bay occupancy), DCSC rule changes, recommendations or rule versions.',
         inputSchema: {
             session: z.string().optional().describe('Required except for view rules with ctoCode.'),
             ctoCode: z.string().optional().describe('rules: CTO code to inspect without a session.'),
             view: z.enum(['summary', 'options', 'selections', 'features', 'errors', 'resources', 'explain', 'recommendations', 'rules'])
                 .optional().default('summary'),
-            query: z.string().optional().describe('options: free text, e.g. "64gb rdimm" or a feature code.'),
+            query: lookup.describe('options: free text, e.g. "64gb rdimm" or a feature code. Pass a list to look up several parts in one call.'),
             tab: z.string().optional().describe('options: tab title, e.g. "Processors".'),
-            section: z.string().optional().describe('options: section id from a tab listing.'),
+            section: lookup.describe('options: section id, name or title, or a list.'),
             filter: z.enum(['all', 'selected', 'selectable']).optional().default('all').describe('options: which options to list.'),
-            codes: z.array(z.string()).min(1).max(10).optional().describe('features: option codes to detail.'),
-            upstream: z.boolean().optional().describe('features: also fetch lead times, lifecycle dates and price breakdown from DCSC.'),
+            codes: z.array(z.string()).min(1).max(50).optional().describe('features: option codes to detail.'),
+            supply: z.boolean().optional().describe('options, selections, features: add each part\'s supply status. Not in the section outline of a tab.'),
             sinceRevision: z.number().int().optional().describe('explain: compare against this configuration revision.'),
             recommendation: z.enum(['subtab', 'summary', 'smart-lfo']).optional().default('subtab').describe('recommendations: which kind.'),
             country: z.string().optional().describe('recommendations smart-lfo: 2-letter country code.'),
@@ -45,94 +58,126 @@ export function registerConfigurationTools(server, service) {
             throw new Error('session is required.');
         const session = requireSession(service, args.session);
         const workspace = service.sessions.getWorkspace(session.workspaceId);
-        const header = { session: session.id, revision: workspace.revision };
-        const summary = projectSummary({
+        const header = { revision: workspace.revision };
+        const summary = () => projectSummary({
             sessionId: session.id,
             revision: workspace.revision,
             raw: session.raw,
             index: session.index,
             currency: session.locale.currency,
             country: session.locale.country,
-            pricedAt: session.pricedAt,
         });
+        const fetchSpecs = async (codes) => args.supply && codes.length > 0
+            ? featureSpecs(service, session, codes) : new Map();
+        const recalculationWarning = session.mode === 'cto' && session.configurable && !session.primed ? { warning: NOT_RECALCULATED } : {};
         switch (args.view) {
             case 'summary':
-                return summary;
+                return { ...summary(), ...recalculationWarning };
+            case 'selections':
             case 'options': {
-                if (args.tab && !args.query && !args.section && args.offset === 0 && args.filter === 'all') {
-                    return { ...projectTab({
-                            sessionId: session.id, revision: workspace.revision, index: session.index,
-                            tab: args.tab, currency: session.locale.currency,
+                const filter = args.view === 'selections' ? 'selected' : args.filter;
+                if (args.tab && !args.query && !args.section && args.offset === 0 && filter === 'all') {
+                    return projectTab({
+                        revision: workspace.revision, index: session.index, tab: args.tab, currency: session.locale.currency,
+                    });
+                }
+                const queries = [args.query].flat();
+                const sections = [args.section].flat();
+                if (queries.length > 1 && sections.length > 1)
+                    throw new Error('Pass a list for query or for section, not for both.');
+                const lookups = queries.flatMap((query) => sections.map((wanted) => {
+                    const section = wanted && (resolveSection(session.index, wanted)?.id ?? wanted);
+                    return { query, section, found: searchFeatures(session.index, {
+                            ...(query !== undefined ? { query } : {}),
+                            ...(args.tab !== undefined ? { tab: args.tab } : {}),
+                            ...(section !== undefined ? { section } : {}),
+                            filter,
+                            limit: args.limit,
+                            offset: args.offset,
                         }) };
-                }
-                const found = searchFeatures(session.index, {
-                    ...(args.query !== undefined ? { query: args.query } : {}),
-                    ...(args.tab !== undefined ? { tab: args.tab } : {}),
-                    ...(args.section !== undefined ? { section: args.section } : {}),
-                    filter: args.filter,
-                    limit: args.limit,
-                    offset: args.offset,
-                });
-                return projectOptions({
-                    sessionId: session.id,
-                    revision: workspace.revision,
-                    currency: session.locale.currency,
-                    items: found.items,
-                    total: found.total,
-                    offset: found.offset,
-                    limit: found.limit,
-                    index: session.index,
-                    ...(args.section !== undefined ? { section: args.section } : {}),
-                    ...(args.query !== undefined ? { query: args.query } : {}),
-                    ...(args.tab !== undefined ? { tab: args.tab } : {}),
-                    filter: args.filter,
-                });
-            }
-            case 'selections': {
-                const selected = session.index.features.filter((feature) => feature.selectedQty > 0);
-                const page = selected.slice(args.offset, args.offset + args.limit);
-                const project = () => {
-                    const byTab = new Map();
-                    for (const feature of page) {
-                        const items = byTab.get(feature.tab) ?? [];
-                        items.push({ code: feature.code, qty: feature.selectedQty, description: feature.description,
-                            unitPrice: feature.unitPrice, section: feature.section, sectionTitle: feature.sectionTitle });
-                        byTab.set(feature.tab, items);
-                    }
-                    return { ...summary, total: selected.length, offset: args.offset, returned: page.length,
-                        selections: [...byTab.entries()].map(([tab, items]) => ({ tab, items })),
-                        ...(args.offset + page.length < selected.length ? { next: { tool: 'dcsc_configuration_get',
-                                arguments: { session: session.id, view: 'selections', offset: args.offset + page.length, limit: args.limit } } } : {}) };
+                }));
+                const missing = queries.filter((query) => query !== undefined &&
+                    !searchFeatures(session.index, { query, limit: 1 }).matchedAllTerms);
+                const [specs, elsewhere] = await Promise.all([
+                    fetchSpecs(lookups.flatMap(({ found }) => found.items.map((item) => item.code))),
+                    findInOtherModes(service, session, missing).catch((err) => {
+                        logger().warn({ err: errorMessage(err) }, 'Checking other solution modes failed');
+                        return new Map();
+                    }),
+                ]);
+                const supply = new Map([...specs].map(([code, spec]) => [code, spec.supply]));
+                const list = ({ query, section, found }, maxBytes) => {
+                    const offers = query === undefined ? undefined : elsewhere.get(query);
+                    return projectOptions({
+                        sessionId: session.id,
+                        revision: workspace.revision,
+                        currency: session.locale.currency,
+                        items: found.items,
+                        total: found.total,
+                        offset: found.offset,
+                        limit: found.limit,
+                        index: session.index,
+                        maxBytes,
+                        ...(args.supply ? { supply } : {}),
+                        ...(section !== undefined ? { section } : {}),
+                        ...(query !== undefined ? { query } : {}),
+                        ...(args.tab !== undefined ? { tab: args.tab } : {}),
+                        filter,
+                        ...(offers ? { offeredIn: offers } : {}),
+                    });
                 };
-                let result = project();
-                while (jsonBytes(result) > PAGE_BYTE_BUDGET && page.length > 1) {
-                    page.pop();
-                    result = project();
+                const unknownSections = sections.filter((wanted) => wanted !== undefined && !resolveSection(session.index, wanted));
+                const hints = [
+                    ...(missing.length > 0 ? [missingPartHint(session.solution.solutionMode, elsewhere.size > 0)] : []),
+                    ...(unknownSections.length > 0 ? [`This configuration has no section ${unknownSections.join(', ')}: view options with a tab lists them.`] : []),
+                ];
+                const hint = hints.length > 0 ? { hint: hints.join(' ') } : {};
+                if (lookups.length === 1) {
+                    const listed = { ...hint, ...list(lookups[0], PAGE_BYTE_BUDGET) };
+                    return args.view === 'selections' ? { ...listed, totalPrice: configurationListPrice(session.raw), ...recalculationWarning } : listed;
                 }
-                if (jsonBytes(result) > PAGE_BYTE_BUDGET) {
-                    throw new Error('Configuration summary exceeds the response budget. Use view options with filter selected to inspect selected parts.');
-                }
-                return result;
+                let remaining = PAGE_BYTE_BUDGET;
+                const results = lookups.map((entry, index) => {
+                    const { revision: _revision, currency: _currency, ...listed } = list(entry, Math.floor(remaining / (lookups.length - index)));
+                    const label = queries.length > 1 ? { query: entry.query } : { section: entry.section };
+                    const isOfferedElsewhere = (listed.offeredIn?.length ?? 0) > 0;
+                    const result = isOfferedElsewhere ? { ...label, total: listed.total, offeredIn: listed.offeredIn } : { ...label, ...listed };
+                    remaining -= jsonBytes(result);
+                    return result;
+                });
+                return { ...header, currency: session.locale.currency, ...hint, results };
             }
             case 'features': {
                 if (!args.codes)
                     throw new Error('codes is required for view features.');
-                const found = args.codes.map((code) => ({
-                    code,
-                    detail: projectFeatureDetail(session.index, session.raw, code) ?? null,
-                }));
-                return {
+                const specs = await fetchSpecs(args.codes);
+                const found = args.codes.map((code) => {
+                    const detail = projectFeatureDetail(session.index, session.raw, code);
+                    return detail || specs.has(code) ? { ...(args.supply ? { supply: 'unknown' } : {}), ...specs.get(code), ...detail } : { code, notFound: true };
+                });
+                const project = (count) => ({
                     ...header,
                     currency: session.locale.currency,
-                    features: found,
-                    notFound: found.filter((f) => f.detail === null).map((f) => f.code),
-                    ...(args.upstream ? { upstream: (await featureSpecs(service, { session: session.id, codes: args.codes })).features } : {}),
-                };
+                    features: found.slice(0, count),
+                    ...(count < found.length ? { next: { tool: 'dcsc_configuration_get', arguments: { session: session.id,
+                                view: 'features', codes: args.codes.slice(count), supply: args.supply } } } : {}),
+                });
+                let count = found.length;
+                while (count > 1 && jsonBytes(project(count)) > PAGE_BYTE_BUDGET)
+                    count--;
+                return project(count);
             }
             case 'errors': {
-                const errors = projectConfigurationErrors(session.index);
-                const page = errors.slice(args.offset, args.offset + args.limit);
-                return { ...header, total: errors.length, offset: args.offset, errors: page };
+                const errors = summarizeRuleErrors(projectConfigurationErrors(session.index));
+                const project = (count) => ({
+                    ...header, total: errors.length, errors: errors.slice(args.offset, args.offset + count),
+                    ...(args.offset + count < errors.length ? { next: { tool: 'dcsc_configuration_get',
+                            arguments: { session: session.id, view: 'errors', offset: args.offset + count, limit: args.limit } } } : {}),
+                });
+                let count = Math.min(args.limit, Math.max(0, errors.length - args.offset));
+                while (count > 1 && jsonBytes(project(count)) > PAGE_BYTE_BUDGET)
+                    count--;
+                return project(count);
             }
             case 'resources':
                 return { ...header, resourceTrackers: projectResourceTrackers(session.raw) };
@@ -149,12 +194,12 @@ export function registerConfigurationTools(server, service) {
     server.registerTool('dcsc_configure', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         title: 'Change a configuration',
-        description: 'Applies option changes in one round trip and returns the diff, including changes DCSC made itself. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
+        description: 'Applies option changes in one round trip and returns what DCSC refused, replaced or changed by itself (report autoChanges to the user), and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
         inputSchema: {
             session: z.string(),
             changes: z
                 .array(z.object({
-                section: z.string().describe('Section id, internal name or display title, from dcsc_configuration_get.'),
+                section: z.string().describe('Section id, name or title.'),
                 code: z.string().describe('Feature code, e.g. "BYWK".'),
                 quantity: z.number().int().min(0).describe('0 removes the option.'),
             }))
@@ -214,22 +259,19 @@ export function registerConfigurationTools(server, service) {
             };
             const notApplied = changes.filter((change) => actualQuantity(change) !== change.quantity);
             const touched = diff.added.length > 0 || diff.removed.length > 0 || diff.replaced.length > 0 || diff.quantityChanged.length > 0;
-            const notes = [];
-            if (diff.autoChanges > 0) {
-                notes.push(`${diff.autoChanges} change(s) were made by DCSC's rules engine, not requested. Report these to the user.`);
-            }
-            if (notApplied.length > 0) {
-                notes.push(`DCSC did not apply: ${notApplied.map((c) => `${c.code} (asked ${c.quantity}, got ${actualQuantity(c)})`).join(', ')}. ` +
-                    'The request was accepted but the selection did not stick: this is a DCSC-side rejection, ' +
-                    'not a transport error. Do not report these as configured.');
-            }
+            const isAuto = (part) => part.auto === true;
+            const autoChanges = Object.fromEntries(Object.entries({
+                added: diff.added.filter(isAuto), removed: diff.removed.filter(isAuto), quantityChanged: diff.quantityChanged.filter(isAuto),
+            }).flatMap(([kind, parts]) => parts.length > 0 ? [[kind, parts.map(({ auto: _auto, ...part }) => part)]] : []));
             diffResult = {
                 applied: notApplied.length === 0 && touched,
-                partiallyApplied: notApplied.length > 0 && touched,
-                notApplied: notApplied.length > 0 ? notApplied : undefined,
-                requested: changes,
-                ...diff,
-                note: notes.length > 0 ? notes.join(' ') : undefined,
+                ...(notApplied.length > 0 ? {
+                    notApplied: notApplied.map((change) => ({ ...change, actual: actualQuantity(change) })),
+                    note: 'DCSC rejected the changes in notApplied. Do not report them as configured.',
+                } : {}),
+                ...(diff.replaced.length > 0 ? { replaced: diff.replaced } : {}),
+                ...(Object.keys(autoChanges).length > 0 ? { autoChanges } : {}),
+                constraints: formatConstraints(diff.constraints),
             };
         }
         const current = service.sessions.getWorkspace(session.workspaceId);
@@ -237,22 +279,32 @@ export function registerConfigurationTools(server, service) {
         const connectionsStale = current.serverState.connectionGraphInvalidation !== undefined;
         const priceAfter = extendedPrice(session);
         const totalPrice = configurationListPrice(session.raw);
-        return {
-            ...writeHeader(service, args.session),
-            configurationRevision: session.revision,
+        const ruleErrors = summarizeRuleErrors(projectConfigurationErrors(session.index));
+        const response = {
+            revision: current.revision,
             ...(connectionsStale ? { connectionGraphStale: true } : {}),
             ...(group.linked ? { linkedUpdate: { configurationIds: group.memberIds, rootConfigurationId: group.rootId } } : {}),
-            validationMode: session.validationMode,
-            autoCorrect: session.autoCorrect,
-            expressMode: session.reduced.showExpressMode,
-            quantity: session.raw.quantity ?? 1,
+            ...(wantsControls ? { validationMode: session.validationMode, autoCorrect: session.autoCorrect } : {}),
+            ...(args.expressMode !== undefined ? { expressMode: session.reduced.showExpressMode } : {}),
+            ...((session.raw.quantity ?? 1) !== 1 ? { quantity: session.raw.quantity, extendedPrice: priceAfter } : {}),
             totalPrice,
-            extendedPrice: priceAfter,
-            priceAvailable: totalPrice !== null,
-            priceChange: { before: priceBefore, after: priceAfter, currency: session.locale.currency },
-            priceType: 'LIST',
+            priceChange: priceBefore === null || priceAfter === null ? null : Math.round((priceAfter - priceBefore) * 100) / 100,
+            currency: session.locale.currency,
             ...diffResult,
         };
+        const withRuleErrors = (reported) => ({
+            ...response,
+            ruleErrorCount: ruleErrors.length,
+            ...(ruleErrors.length > 0 ? { ruleErrors: ruleErrors.slice(0, reported),
+                next: { tool: 'dcsc_configuration_get', arguments: { session: session.id, view: 'errors' } } } : {}),
+        });
+        // The change is already applied, so its response must not fail over the size of the error report.
+        for (let reported = Math.min(ruleErrors.length, MAX_REPORTED_RULE_ERRORS); reported >= 0; reported--) {
+            const result = withRuleErrors(reported);
+            if (jsonBytes(result) <= RESPONSE_BYTE_BUDGET)
+                return result;
+        }
+        return response;
     }, 'dcsc_configure failed'));
     server.registerTool('dcsc_auto_fix', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

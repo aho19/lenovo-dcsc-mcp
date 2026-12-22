@@ -8,7 +8,7 @@ import { diffConfigurations } from '../model/diff.js';
 import { projectJsonPage } from '../model/pagedJson.js';
 import { mandatoryVerifyConfig } from '../domain/mandatorySoftware.js';
 import { buildIndex } from '../model/index.js';
-import { projectSummary } from '../model/project.js';
+import { projectConstraints } from '../model/project.js';
 import {} from '../http/request.js';
 import { SessionConflictError } from '../session/SessionStore.js';
 import { updateHistoryFactory } from './serviceHelpers.js';
@@ -145,18 +145,8 @@ function xmlExportOfWorkspace(workspace, solution) {
 // node with nothing to say which node, and hides the one row that matters.
 function validationHeadroom(targets) {
     return targets.map((s) => {
-        const constraints = projectSummary({
-            sessionId: s.id,
-            revision: s.revision,
-            raw: s.raw,
-            index: s.index,
-            currency: s.locale.currency,
-            country: s.locale.country,
-            pricedAt: s.pricedAt,
-        }).constraints;
-        const breached = constraints
-            .filter((c) => c.breached === true)
-            .map((c) => c.name);
+        const constraints = projectConstraints(s.raw);
+        const breached = constraints.filter((constraint) => constraint.breached).map((constraint) => constraint.name);
         return {
             configuration: s.id,
             productCode: s.product.code,

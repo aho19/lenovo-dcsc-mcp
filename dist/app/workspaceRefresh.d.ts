@@ -39,6 +39,8 @@ export declare function autoConnectDraft(rt: Runtime, ws: WorkspaceSession, ctx:
 /** Adds the SPA-owned CONFIG_ID metadata; only detached drafts may be passed. */
 export declare function prepareConfigIdsDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx): Promise<void>;
 export declare function refreshRackMetadata(ws: WorkspaceSession, refreshFeatures?: boolean): void;
+/** Keeps rack-quantity clones in step with their source racks: dropped with the rack, one clone id per item. */
+export declare function refreshRackQuantityClones(ws: WorkspaceSession): void;
 export declare function acceptDerivedWorkspaceConfigurations(ws: WorkspaceSession, response: unknown): void;
 export declare function acceptWorkspaceConfigurations(ws: WorkspaceSession, values: unknown[]): void;
 /** Current physical endpoints and floor geometry for the website's existing-row editor. */

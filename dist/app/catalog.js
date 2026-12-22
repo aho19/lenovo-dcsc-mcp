@@ -9,13 +9,20 @@ import { fetchCategoryDetail, fetchConvergedCatalog, fetchConvergedCategoryDetai
 import { projectCatalogBrowsePage } from '../model/catalogBrowsePage.js';
 import { projectCatalogPage } from '../model/catalogPage.js';
 import { projectJsonPage } from '../model/pagedJson.js';
+import { shortDesc } from '../model/project.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { searchServiceProducts, searchSoftwareForProduct } from '../domain/standalone.js';
 import { lookupParts, partSupplyStatus, pricingContext } from './standalone.js';
-import { modesContaining } from './launch.js';
+import { logger } from '../http/trace.js';
+import { errorMessage } from '../util/coerce.js';
+import { launchTree, modesContaining } from './launch.js';
+import { buildIndex, searchFeatures } from '../model/index.js';
+/** What DCSC reports for configure-to-order systems, whose price depends on the configuration. */
+const PLACEHOLDER_PRICE = 0.01;
 const LOCALE_LIST_DEFAULT_LIMIT = 20;
 const SID_PAGE_DEFAULT = 10;
+const SID_PAGE_MAX = 25;
 const RAW_PAGE_DEFAULT = 20;
 const SPECIALTY_ROWS_MAX = 50;
 const SERVICE_PORTAL_CHILD_PREVIEW = 12;
@@ -45,7 +52,8 @@ export async function settingsGet(rt, args) {
             })),
         };
     }
-    return { locale: rt.locale, withdrawnSince: rt.withdrawnSince ?? null, solutionModes: modes, ...(locales ? { locales } : {}) };
+    return { locale: rt.locale, withdrawnSince: rt.withdrawnSince ?? null,
+        solutionModes: modes.map(({ mode, description }) => ({ mode, description })), ...(locales ? { locales } : {}) };
 }
 const WITHDRAWN_SINCE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
 export async function settingsSet(rt, args) {
@@ -88,14 +96,14 @@ export async function searchCatalog(rt, args) {
 async function searchServices(rt, args) {
     const ctx = rt.newCtx();
     const solution = await rt.resolveSolution(ctx, args.solutionMode);
-    const products = await searchServiceProducts(rt.http, { ...ctx, solution }, args.query);
+    const products = await searchServiceProducts(rt.http, { ...ctx, solution }, args.query ?? '');
     return projectCatalogPage({
         tool: 'dcsc_search', collection: 'products', context: ctx.locale,
         arguments: { kind: 'serviceProducts', query: args.query, solutionMode: solution.solutionMode },
         offset: args.offset ?? 0, limit: args.limit ?? 15, path: args.path,
         expectedCatalogFingerprint: args.expectedCatalogFingerprint,
         items: products.map(({ withdrawn, ...product }) => ({ ...product, ...(withdrawn ? { withdrawn } : {}) })),
-        base: { solutionMode: solution.solutionMode, total: products.length, page: { total: products.length } },
+        base: { solutionMode: solution.solutionMode, total: products.length },
     });
 }
 async function searchSoftware(rt, args) {
@@ -113,7 +121,7 @@ async function searchSoftware(rt, args) {
             code: feature.code, description: feature.description, path: feature.path, unitPrice: feature.unitPrice,
         })),
         base: { productCode, mode, solutionMode: solution.solutionMode,
-            ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length, page: { total: features.length } },
+            ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length },
     });
 }
 async function searchProducts(rt, args) {
@@ -139,13 +147,12 @@ async function searchProducts(rt, args) {
             code: h.code,
             type: h.type,
             description: h.description,
-            path: h.path.join(' > '),
-            ...(h.price !== undefined ? { listPrice: h.price } : {}),
+            ...(h.price !== undefined && h.price !== PLACEHOLDER_PRICE ? { listPrice: h.price } : {}),
             ...(h.withdrawn ? { withdrawn: true } : {}),
             availableIn: availability.get(h.code.toUpperCase()) ?? [],
         })),
         base: { solutionMode: solution.solutionMode, currency: ctx.locale.currency, country: ctx.locale.country,
-            total: page.total, page: { total: page.total } },
+            total: page.total },
     });
 }
 async function browseTree(rt, args) {
@@ -184,23 +191,9 @@ async function searchParts(rt, args) {
         expectedCatalogFingerprint: args.expectedCatalogFingerprint,
         items,
         base: {
-            query: keyword,
-            mode,
             solutionMode: solution.solutionMode,
             ...pricingContext(rt.locale.country, rt.locale.currency),
-            page: {
-                offset,
-                limit,
-                itemsInFetchedResponse: items.length,
-                source: 'GET /api/findpart',
-                upstreamCompleteness: 'unknown',
-                upstreamContract: 'single-response-array',
-                upstreamPagination: 'none-reported',
-                continuationScope: 'local-snapshot',
-            },
-            scope: 'Website-equivalent lookup: Lenovo returns one array and the website paginates it client-side. ' +
-                'Lenovo reports no total or cursor, so upstream exhaustiveness is unknown. If an expected part is missing, ' +
-                'retry its exact code or a narrower keyword; use kind "products" for configurable systems.',
+            fetched: items.length,
         },
     });
     if (!args.includeSupplyStatus)
@@ -216,12 +209,12 @@ async function preconfiguredCodes(rt, args) {
         offset: args.offset ?? 0, limit: args.limit ?? 50, path: args.path,
         expectedCatalogFingerprint: args.expectedCatalogFingerprint,
         items: result.lfoCodes.map((code) => ({ code })),
-        base: { total: result.lfoCodes.length, page: { total: result.lfoCodes.length } },
+        base: { total: result.lfoCodes.length },
     });
 }
 async function searchSids(rt, args) {
     const categoryId = requireArg(args.categoryId, 'categoryId', 'sids');
-    const pageSize = args.limit ?? SID_PAGE_DEFAULT;
+    const pageSize = Math.min(args.limit ?? SID_PAGE_DEFAULT, SID_PAGE_MAX);
     const offset = args.offset ?? 0;
     const pageIndex = Math.floor(offset / pageSize) + 1;
     const skip = offset - (pageIndex - 1) * pageSize;
@@ -316,6 +309,12 @@ export async function categoryInfo(rt, args) {
         };
         return boundedRaw('dcsc_category', { ...query, ...(limit !== undefined ? { limit } : {}) }, trimmed, paging);
     }
+    if (args.kind === 'conditions' || args.kind === 'products')
+        requireArg(args.categoryId, 'categoryId', args.kind);
+    if (args.kind === 'productFunctions' || args.kind === 'displayOrders' || args.kind === 'staticFeatures')
+        requireArg(args.ctoCode, 'ctoCode', args.kind);
+    if (args.kind === 'staticFeatures')
+        requireArg(args.tab, 'tab', args.kind);
     const params = {
         ...('categoryId' in args ? { categoryId: args.categoryId } : {}),
         ...('ctoCode' in args ? { ctoCode: args.ctoCode } : {}),
@@ -371,14 +370,53 @@ export async function subTabRecommendations(rt, args) {
     const recommendations = await fetchSubTabRecommendations(rt.http, await recommendationCtx(rt, args.session, args.solutionMode), args.mode ?? 'CTO', code);
     return { productCode: code, count: recommendations.length, recommendations };
 }
-export async function featureSpecs(rt, args) {
-    const session = args.session ? rt.sessions.get(args.session) : undefined;
-    const cto = args.ctoCode?.trim() || productCodeOf(rt, args.session);
-    if (!cto)
-        throw new Error('Provide either ctoCode or an active session.');
-    const raw = await fetchUpstreamFeatureDetails(rt.http, await recommendationCtx(rt, args.session, args.solutionMode), cto, session?.id ?? args.session ?? 'anon', args.codes);
-    const specs = raw.map(summarizeFeatureSpec);
-    return { ctoCode: cto, count: specs.length, features: specs };
+/** Supply and lifecycle of parts of a configuration. The first call loads every part it offers, which DCSC answers in one request. */
+export async function featureSpecs(rt, session, codes) {
+    const { locale, solution, product } = session;
+    const load = async (wanted) => {
+        const details = await fetchUpstreamFeatureDetails(rt.http, rt.newCtx({ locale, solution }), product.code, session.id, wanted);
+        if (details.length === 0)
+            throw new Error(`DCSC returned no part details for ${product.code}.`);
+        const found = new Map(details.map(detail => [detail.code, summarizeFeatureSpec(detail)]));
+        return wanted.map(code => [code, found.get(code)]);
+    };
+    const key = JSON.stringify([locale, solution.solutionMode, product.code]);
+    const known = await rt.featureSpecCache.get(key, async () => new Map(await load([...session.index.byCode.keys()])))
+        .catch((err) => {
+        logger().warn({ productCode: product.code, err: errorMessage(err) }, 'Loading supply for a whole product failed; asking per part');
+        return new Map();
+    });
+    const unknown = [...new Set(codes)].filter(code => !known.has(code));
+    if (unknown.length > 0)
+        for (const [code, spec] of await load(unknown))
+            known.set(code, spec);
+    return new Map(codes.flatMap(code => {
+        const spec = known.get(code);
+        return spec ? [[code, spec]] : [];
+    }));
+}
+/** Loads supply while the agent decides what to look at. A failure surfaces on the first real lookup. */
+export function preloadFeatureSpecs(rt, session) {
+    void featureSpecs(rt, session, []);
+}
+const OFFERS_PER_MODE = 2;
+/** Looks for parts this configuration lacks in the other solution modes that sell the same product. */
+export async function findInOtherModes(rt, session, queries) {
+    if (session.mode !== 'cto' || queries.length === 0)
+        return new Map();
+    const found = new Map(queries.map(query => [query, []]));
+    const ctx = rt.newCtx({ locale: session.locale, solution: session.solution });
+    const code = session.product.code;
+    const modes = ((await modesContaining(rt, ctx, [code])).get(code.toUpperCase()) ?? []).filter(mode => mode !== session.solution.solutionMode);
+    const indexes = await Promise.all(modes.map(async (solutionMode) => ({ solutionMode,
+        index: buildIndex(await launchTree(rt, code, await rt.resolveSolution(ctx, solutionMode), ctx)) })));
+    for (const query of queries)
+        for (const { solutionMode, index } of indexes) {
+            const match = searchFeatures(index, { query, limit: OFFERS_PER_MODE });
+            if (match.matchedAllTerms)
+                found.get(query).push(...match.items.map(item => ({ solutionMode, section: item.section, code: item.code, desc: shortDesc(item.description) })));
+        }
+    return found;
 }
 export async function smartRecommendations(rt, args) {
     const resolvedCtx = await recommendationCtx(rt, args.session, args.solutionMode);

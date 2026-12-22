@@ -70,8 +70,8 @@ export interface TransactionOptions {
     actionHistory?: ActionHistoryFactory | undefined;
     /** Configuration revision for configuration handles; workspace revision otherwise. */
     expectedRevision?: number | undefined;
-    /** `restore` preserves history edited by undo/redo callbacks. */
-    history?: 'record' | 'restore' | undefined;
+    /** `restore` preserves history edited by undo/redo callbacks; `settle` completes earlier work, so it keeps the revision and adds no undo step. */
+    history?: 'record' | 'restore' | 'settle' | undefined;
     /** Retains an empty workspace for standalone state or workspace undo/redo. */
     keepEmptyWorkspace?: boolean | undefined;
     /** Set when the callback's upstream side effect succeeded before local commit. */

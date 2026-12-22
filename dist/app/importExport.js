@@ -12,6 +12,7 @@ import { buildExportData, buildExportForm, buildGroups, newConfigurationId, redu
 import { applyLogicalGroups } from '../domain/exportGroups.js';
 import { prepareImportFile } from '../domain/importFile.js';
 import { hydrateImportedLayout, mergeImportedState } from '../domain/importLayout.js';
+import { importedRackClones, RACK_CLONES_KEY, readRackClones } from '../domain/rackQuantity.js';
 import { parseStandaloneImportResponse } from '../domain/importStandalone.js';
 import { readConnectionGraph, projectConnectionGraph } from '../domain/cabling.js';
 import { renderRackImage } from '../domain/rackImage.js';
@@ -27,6 +28,8 @@ import { exportConfigurationTree } from '../domain/exportConfigurationTree.js';
 import { detachedNestedNodeIds } from '../domain/nestedPhysical.js';
 import { powerLoadFactor } from '../domain/power.js';
 import { configurationListPrice } from '../domain/pricing.js';
+import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+import { jsonBytes } from '../util/jsonBytes.js';
 import { exportProductServiceArtifact, exportServiceCatalogArtifact, exportStandaloneSoftwareArtifact, hardwareState, serviceState, softwareState, } from './standalone.js';
 import { assertTrustedWorkspace } from './reconciliation.js';
 export async function downloadReferenceSolutionArtifact(rt, crnId, ctx, solutionMode) {
@@ -264,6 +267,9 @@ async function acceptImportPayload(rt, raw, opts) {
                 workspace.integrityWarnings.push(...standalone.diagnostics.warnings);
             }
             await hydrateImportedLayout(rt.http, { ...ctx, locale: workspace.locale, solution }, workspace, payload);
+            const rackClones = importedRackClones(payload, new Set(workspace.rackArea.map(rack => String(rack.id))));
+            if (rackClones.length > 0)
+                workspace.serverState[RACK_CLONES_KEY] = [...readRackClones(workspace), ...rackClones];
             const breakoutPlans = restoredBreakouts ? planSavedBreakouts(workspace) : new Map();
             if (workspace.rackArea.length > 0 || workspace.nonRackArea.length > 0) {
                 await syncLayout(rt, workspace, workspace.rackArea, ctx, { preserveImportedManualCables: true });
@@ -616,23 +622,24 @@ export async function importArtifact(rt, args) {
     });
     return projectImport(rt, res);
 }
-function projectImport(rt, res) {
+export function projectImport(rt, res) {
     const { missingParts, removedParts, replacedParts, eccnRestricted } = res.diagnostics;
     const lostParts = missingParts.length + removedParts.length;
-    return {
+    const configurations = res.sessions.map((s) => ({
+        id: s.id,
+        productCode: s.product.code,
+        description: s.product.description,
+        quantity: s.raw.quantity ?? 1,
+        totalPrice: configurationListPrice(s.raw),
+        priceAvailable: configurationListPrice(s.raw) !== null,
+    }));
+    const full = {
         session: res.workspaceId,
         revision: rt.sessions.getWorkspace(res.workspaceId)?.revision,
         importedConfigurations: res.sessions.length,
         ...(res.standaloneKind ? { standaloneKind: res.standaloneKind } : {}),
         warnings: res.diagnostics.warnings ?? [],
-        configurations: res.sessions.map((s) => ({
-            id: s.id,
-            productCode: s.product.code,
-            description: s.product.description,
-            quantity: s.raw.quantity ?? 1,
-            totalPrice: configurationListPrice(s.raw),
-            priceAvailable: configurationListPrice(s.raw) !== null,
-        })),
+        configurations,
         missingParts,
         removedParts,
         replacedParts,
@@ -645,5 +652,39 @@ function projectImport(rt, res) {
             }
             : {}),
     };
+    if (jsonBytes(full) <= PAGE_BYTE_BUDGET)
+        return full;
+    // A large workspace (dozens of configurations) does not fit one response.
+    // The import already succeeded, so summarise rather than fail: an error here
+    // would invite a second, duplicate import.
+    const groups = new Map();
+    for (const entry of configurations) {
+        const group = groups.get(entry.productCode) ?? { productCode: entry.productCode, description: entry.description,
+            count: 0, quantity: 0, totalPrice: 0, sessions: [] };
+        group.count += 1;
+        group.quantity += entry.quantity;
+        group.totalPrice = group.totalPrice === null || entry.totalPrice === null ? null : group.totalPrice + entry.totalPrice;
+        group.sessions.push(entry.id);
+        groups.set(entry.productCode, group);
+    }
+    const cap = (list, limit) => ({ items: list.slice(0, limit), total: list.length });
+    for (const limit of [20, 5, 1, 0]) {
+        const summary = {
+            ...full,
+            warnings: cap(full.warnings, limit),
+            configurations: undefined,
+            configurationsByProduct: [...groups.values()].map(group => ({ ...group,
+                sessions: group.sessions.slice(0, limit), ...(group.sessions.length > limit ? { moreSessions: group.sessions.length - limit } : {}) })),
+            missingParts: cap(missingParts, limit),
+            removedParts: cap(removedParts, limit),
+            replacedParts: cap(replacedParts, limit),
+            eccnRestricted,
+            truncated: 'The import succeeded; this reply is summarised to fit. Read every configuration with dcsc_workspace_get view summary and dcsc_session_list.',
+        };
+        if (jsonBytes(summary) <= PAGE_BYTE_BUDGET)
+            return summary;
+    }
+    return { session: full.session, revision: full.revision, importedConfigurations: full.importedConfigurations,
+        truncated: 'The import succeeded; read it with dcsc_workspace_get view summary.' };
 }
 //# sourceMappingURL=importExport.js.map

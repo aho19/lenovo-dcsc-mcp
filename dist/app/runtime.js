@@ -3,51 +3,87 @@ import { fetchFabricOptions } from '../domain/fabric.js';
 import { fetchLocales, localeFromOption } from '../domain/locale.js';
 import { defaultExportTypes } from '../domain/reduce.js';
 import { fetchSolutionModes, toSolutionContext } from '../domain/context.js';
+import { MetadataCache } from '../files/metadataCache.js';
 import { DcscHttpClient, RequestBudget } from '../http/request.js';
 import { logger, newCorrId } from '../http/trace.js';
 import { createPersistenceWriter, loadSessions } from '../session/persist.js';
 import { SessionStore } from '../session/SessionStore.js';
-const SOLUTION_MODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
-/** Time-boxed async cache that stores in-flight promises, so concurrent callers share one fetch and failures are not kept. */
+const SUPPLY_TTL_MS = 60 * 60 * 1000;
+const LAUNCH_TREE_TTL_MS = 10 * 60 * 1000;
+/**
+ * Time-boxed async cache that stores in-flight promises, so concurrent callers share one fetch and failures are not kept.
+ * With `stored`, values also survive a restart; the name keeps the keys of different caches apart.
+ */
 export class AsyncTtlCache {
     ttlMs;
+    stored;
     #entries = new Map();
-    constructor(ttlMs) {
+    constructor(ttlMs, stored) {
         this.ttlMs = ttlMs;
+        this.stored = stored;
     }
     get(key, load) {
         const hit = this.#entries.get(key);
-        if (hit && Date.now() - hit.at < this.ttlMs)
+        if (hit && this.#isFresh(hit.at))
             return hit.promise;
+        for (const [other, { at }] of this.#entries)
+            if (!this.#isFresh(at))
+                this.#entries.delete(other);
+        const fileKey = `${this.stored?.name}|${key}`;
+        const saved = this.stored?.files.read(fileKey);
+        if (saved && this.#isFresh(saved.at)) {
+            const promise = Promise.resolve(saved.value);
+            this.#entries.set(key, { promise, at: saved.at });
+            return promise;
+        }
         const entry = { promise: load(), at: Date.now() };
         this.#entries.set(key, entry);
-        entry.promise.catch(() => {
+        entry.promise.then(value => this.stored?.files.write(fileKey, { value, at: entry.at }), () => {
             if (this.#entries.get(key) === entry)
                 this.#entries.delete(key);
         });
         return entry.promise;
+    }
+    /** A value already loaded or loading; never fetches. */
+    peek(key) {
+        const hit = this.#entries.get(key);
+        return hit && this.#isFresh(hit.at) ? hit.promise : undefined;
+    }
+    #isFresh(at) {
+        return Date.now() - at < this.ttlMs;
     }
 }
 /**
  * Holds the pieces that outlive a single tool call: the HTTP client, the
  * long-TTL metadata caches, and the session store.
  */
+const localeKey = (locale) => `${locale.country}|${locale.language}|${locale.currency}`;
 export class Runtime {
     config;
     http;
     sessions = new SessionStore();
     mipCatalogCache = new Map();
     referencesCache = new AsyncTtlCache(CATALOG_TTL_MS);
-    #modes = new AsyncTtlCache(SOLUTION_MODE_TTL_MS);
-    #catalog = new AsyncTtlCache(CATALOG_TTL_MS);
-    #fabric = new AsyncTtlCache(CATALOG_TTL_MS);
+    /** Recalculations still running after a launch, by configuration handle. */
+    recalculations = new Map();
+    /** Supply and lifecycle by product, then by part code; undefined marks a part DCSC returned nothing for. */
+    featureSpecCache = new AsyncTtlCache(SUPPLY_TTL_MS);
+    /** Products opened only to look for a part, kept so that launching them next needs no second request. */
+    launchTrees = new AsyncTtlCache(LAUNCH_TREE_TTL_MS);
+    #modes;
+    #catalog;
+    #fabric;
     #closing;
     #localeOverride;
     #withdrawnSince;
     constructor(config) {
         this.config = config;
         this.http = new DcscHttpClient(config);
+        const files = new MetadataCache(config);
+        this.#modes = new AsyncTtlCache(CATALOG_TTL_MS, { name: `modes|${config.host}`, files });
+        this.#catalog = new AsyncTtlCache(CATALOG_TTL_MS, { name: `catalog|${config.host}`, files });
+        this.#fabric = new AsyncTtlCache(CATALOG_TTL_MS, { name: `fabric|${config.host}`, files });
         const persisted = loadSessions(this.sessions, config);
         this.sessions.setPersistenceWriter(createPersistenceWriter(config));
         if (persisted > 0) {
@@ -89,7 +125,7 @@ export class Runtime {
             : this.newCtx({ ...(ctx ?? {}), solution: await this.resolveSolution(ctx ?? this.newCtx()) });
     }
     async solutionModes(ctx) {
-        return this.#modes.get('modes', () => fetchSolutionModes(this.http, ctx));
+        return this.#modes.get(localeKey(ctx.locale), () => fetchSolutionModes(this.http, ctx));
     }
     /** The export types the website offers for a solution mode. */
     async defaultExportTypes(solution) {
@@ -119,7 +155,7 @@ export class Runtime {
         return localeFromOption(match, languageCode);
     }
     async catalog(ctx, solution) {
-        const key = `${ctx.locale.country}|${ctx.locale.language}|${ctx.locale.currency}|${solution.solutionMode}|${ctx.withdrawnSince ?? ''}`;
+        const key = `${localeKey(ctx.locale)}|${solution.solutionMode}|${ctx.withdrawnSince ?? ''}`;
         return this.#catalog.get(key, () => fetchCatalog(this.http, { ...ctx, solution }));
     }
     /**
@@ -129,8 +165,11 @@ export class Runtime {
      * release cadence, not within a session.
      */
     async fabricOptions(ctx, solution) {
-        const key = `${ctx.locale.country}|${solution.solutionMode}`;
+        const key = `${localeKey(ctx.locale)}|${solution.solutionMode}`;
         return this.#fabric.get(key, () => fetchFabricOptions(this.http, { ...ctx, solution }));
+    }
+    get isClosing() {
+        return this.#closing !== undefined;
     }
     close() {
         this.#closing ??= (async () => {

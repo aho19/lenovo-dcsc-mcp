@@ -28,7 +28,6 @@ export function powerReport(rt, handle) {
         session: s.id,
         configurationId: s.configurationId,
         code: s.product.code,
-        description: s.product.description,
         salesQuantity: storageQuantities.get(s.configurationId) ?? positiveQuantity(s.raw.quantity),
         ...(storageQuantities.has(s.configurationId) ? { managedStorageTemplate: true } : {}),
         power: units.get(s.id).every(unit => isDeepStrictEqual(unit.power, units.get(s.id)[0]?.power))
@@ -123,11 +122,11 @@ export function powerReport(rt, handle) {
         perConfiguration: perConfig,
         totalPowerAvailable,
         ...(totalPowerAvailable
-            ? { total, totalScope: 'sales quantities across the selected scope' }
+            ? { total }
             : { missingPowerConfigurations, ...(total ? { knownPowerSubtotal: total } : {}),
                 powerAvailabilityReason: 'DCSC did not supply a complete numeric power report for every included powered configuration.' }),
         ...(perRack.length > 0 ? { perRack } : {}),
-        unplacedSalesUnits,
+        ...(unplacedSalesUnits.length > 0 ? { unplacedSalesUnits } : {}),
         operatingVoltage: voltages.length === 1 ? voltages[0] : voltages,
         ...(voltages.length > 1
             ? {
@@ -135,8 +134,7 @@ export function powerReport(rt, handle) {
                     'Compare power (W) instead.',
             }
             : {}),
-        note: 'idle / expected / max / worst are DCSC\'s own bands. "expected" applies the configured ' +
-            'load factor and is the figure to size a room against; "worst" is what a breaker must survive.',
+        note: 'Size a room against expectedKW (applies the load factor) and breakers against worstKW.',
     };
 }
 //# sourceMappingURL=power.js.map

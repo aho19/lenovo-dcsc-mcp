@@ -29,10 +29,10 @@ export declare function rebuildDerived(session: ConfigSession, owner: {
 export declare function catalogCodeSet(catalog: Catalog): ReadonlySet<string>;
 /** Reduces a raw rackArea the same way customizeLayout does, without a round trip. */
 export declare function summariseRackArea(rackArea: RackObject[]): RackSummary[];
-export declare function addHistoryFactory(configurationId: string): ActionHistoryFactory;
+export declare function addHistoryFactory(...configurationIds: string[]): ActionHistoryFactory;
 export declare function replicateHistoryFactory(sourceId: string, command: 'COPY' | 'CLONE' | 'UNCLONE', quantity: number, resultId?: string): ActionHistoryFactory;
 export declare function updateHistoryFactory(configurationId: string): ActionHistoryFactory;
-export declare function moveHistoryFactory(id: string): ActionHistoryFactory;
+export declare function moveHistoryFactory(...ids: string[]): ActionHistoryFactory;
 export declare function removeHistoryFactory(id: string): ActionHistoryFactory;
 export declare function networkChangeHistoryFactory(): ActionHistoryFactory;
 export declare function storageChangeHistoryFactory(): ActionHistoryFactory;

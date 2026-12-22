@@ -13,8 +13,6 @@ export interface WorkspacePageOptions extends WorkspaceProjectionOptions {
 export interface WorkspaceProjectionTotals {
     configurations: number;
     racks: number;
-    rackItems: number;
-    rackErrors: number;
     unracked: number;
     cables: number;
     floorItems: number;
@@ -26,7 +24,6 @@ export interface WorkspaceProjectionTotals {
     rawNonRackArea: number;
     layoutErrors: number;
     rawConnections: number;
-    autoConnectMessageGroups: number;
     autoConnectMessages: number;
     standaloneSoftware: number;
     integrityWarnings: number;

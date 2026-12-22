@@ -16,6 +16,7 @@ import { createCloneDependencyColor, projectCloneDependency } from './cloneDepen
 import { physicalIds } from './workspaceReferences.js';
 import { cloneConfigurationRaw } from './configurationIdentity.js';
 import { projectChassisManufacturing } from './chassisManufacturing.js';
+import { cloneRackMapping } from './rackQuantity.js';
 import { cloneColorMembers, exactStorageAliasRoot, reconcileImportedCloneOwnership, sameIdentitySet, } from './importCloneOwnership.js';
 /**
  * Builds the *reduced* configuration model DCSC expects on mutation and export.
@@ -770,7 +771,6 @@ export function buildExportData(opts) {
         const state = ws.serverState ?? {};
         assertCurrentConnectionGraph(state);
         const floor = buildFloorState(ws);
-        const stateWorkspace = (state.workspace ?? {});
         const stateNetwork = (state.networkingInformation ?? {});
         // This is a live-request field, not part of the website export network envelope.
         const { autoConnectSettings: _requestSettings, ...exportNetwork } = stateNetwork;
@@ -925,7 +925,7 @@ export function buildExportData(opts) {
                 rackArea: localRackArea,
                 nonRackArea,
                 floorItems: floor.items,
-                cloneRackMapping: stateWorkspace.cloneRackMapping ?? {},
+                cloneRackMapping: cloneRackMapping(ws),
             },
             configurations: exportConfigs,
             crnId: '',

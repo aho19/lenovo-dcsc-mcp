@@ -11,7 +11,20 @@ export declare function runAutoConnect(rt: Runtime, sessionHandle: string, ctx: 
 export declare function inspectManualCabling(rt: Runtime, handle: string, expectedWorkspaceRevision?: number): {
     workspace: string;
     revision: number;
-    report: import("../domain/manualCabling.js").ManualCablingCatalog;
+    report: {
+        connections: import("../domain/manualCabling.js").ManualConnectionView[];
+        endpoints: {
+            configurationId: string;
+            code?: string | undefined;
+            rackId?: string | undefined;
+            position?: number | undefined;
+            ports: Array<{
+                name: string;
+                numbers: string[];
+                topologies: string[];
+            }>;
+        }[];
+    };
 };
 export declare function inspectManualCableChoices(rt: Runtime, handle: string, connectionId: string, expectedWorkspaceRevision: number | undefined, ctx: RequestCtx): Promise<{
     workspace: string;
@@ -44,16 +57,7 @@ export declare function inspectNativeManualCabling(rt: Runtime, handle: string, 
             option: {} | null;
             price: {} | null;
             length: {} | null;
-            selection: {
-                configurationId: string;
-                physicalDestinationIds: any[];
-                section: string;
-                code: string;
-                previousQuantity: number;
-                requiredQuantity: number;
-                quantity: number;
-                configurationIds?: string[];
-            };
+            quantity: number;
         }[];
         destinationConfigurationIds: string[];
         sourceConfigurationIds: string[];
@@ -98,6 +102,23 @@ export declare function inspectCabling(rt: Runtime, handle: string, opts: {
 }): Promise<{
     workspace: string;
     revision: number;
+    report: {
+        connections: import("../domain/manualCabling.js").ManualConnectionView[];
+        endpoints: {
+            configurationId: string;
+            code?: string | undefined;
+            rackId?: string | undefined;
+            position?: number | undefined;
+            ports: Array<{
+                name: string;
+                numbers: string[];
+                topologies: string[];
+            }>;
+        }[];
+    };
+} | {
+    workspace: string;
+    revision: number;
     report: import("../domain/manualCabling.js").ManualCablingCatalog;
 } | {
     workspace: string;
@@ -110,16 +131,7 @@ export declare function inspectCabling(rt: Runtime, handle: string, opts: {
             option: {} | null;
             price: {} | null;
             length: {} | null;
-            selection: {
-                configurationId: string;
-                physicalDestinationIds: any[];
-                section: string;
-                code: string;
-                previousQuantity: number;
-                requiredQuantity: number;
-                quantity: number;
-                configurationIds?: string[];
-            };
+            quantity: number;
         }[];
         destinationConfigurationIds: string[];
         sourceConfigurationIds: string[];

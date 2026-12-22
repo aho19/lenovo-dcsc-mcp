@@ -8,6 +8,7 @@ export interface PowerControlChanges {
 /** IDs are the website selector values, not a new voltage vocabulary. */
 export declare function inspectPowerControls(raw: RawConfiguration): {
     available: boolean;
+    reportAvailable: boolean;
     current: {
         voltage: string | null;
         loadFactor: number | null;

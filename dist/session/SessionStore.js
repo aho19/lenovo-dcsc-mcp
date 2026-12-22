@@ -428,8 +428,8 @@ export class SessionStore {
         await this.#persistenceMutex.drain();
     }
     transact(handle, options, fn) {
-        if (options.history === 'restore' && options.actionHistory) {
-            return Promise.reject(new Error('History restoration cannot append action history'));
+        if (options.history !== undefined && options.history !== 'record' && options.actionHistory) {
+            return Promise.reject(new Error('Only recorded changes can append action history'));
         }
         const resolved = this.#resolveHandleWithoutTouch(handle);
         if (!resolved?.workspace) {
@@ -692,12 +692,12 @@ export class SessionStore {
                 session.raw = old.raw;
             session.reduced = reduceConfiguration(session.raw, session.configurationId, reducedMode(session.mode), draft.solution.solutionMode);
             session.index = buildIndex(session.raw);
-            session.revision = old ? old.revision + (canonicalChanged ? 1 : 0) : Math.max(1, session.revision);
+            session.revision = old ? old.revision + (canonicalChanged && history !== 'settle' ? 1 : 0) : Math.max(1, session.revision);
             session.lastAccessAt = canonicalChanged ? now : (old?.lastAccessAt ?? session.lastAccessAt);
             session.pricedAt = rawChanged ? now : (old?.pricedAt ?? session.pricedAt);
         }
         shareUnchangedValues(original, draft);
-        draft.revision = original.revision + 1;
+        draft.revision = original.revision + (history === 'settle' ? 0 : 1);
         draft.createdAt = original.createdAt;
         draft.lastAccessAt = now;
         draft.pricedAt = [...draft.configurations.values()].some((session) => session.pricedAt === now)

@@ -1,11 +1,19 @@
 import type { RawConfiguration } from '../model/types.js';
 import type { WireSection } from './dcscWire.js';
 import { type Obj } from '../util/coerce.js';
-export interface PciWizardChange {
+export interface PciWizardRowChange {
+    rowId: string;
+    enabled?: boolean | undefined;
+    slotCodes?: string[] | undefined;
+}
+/** One checkbox or slot click, as the website sends it. */
+export type PciWizardChange = {
     optionId: string;
-    rowId?: string;
-    enabled?: boolean;
-    slotCodes?: string[];
+} & Partial<PciWizardRowChange>;
+export interface PciWizardEdit {
+    optionId: string;
+    /** Applied in order; each is validated by DCSC against the result of the one before. */
+    rows?: PciWizardRowChange[] | undefined;
 }
 /** Native initPciWizardOptions: retain catalog metadata and initialize UI selections. */
 export declare function pciWizardOptions(raw: RawConfiguration): Obj[];

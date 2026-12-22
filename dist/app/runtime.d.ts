@@ -3,24 +3,32 @@ import { type Catalog } from '../domain/catalog.js';
 import { type FabricOptions } from '../domain/fabric.js';
 import { type ExportFileType } from '../domain/reduce.js';
 import { type SolutionModeInfo } from '../domain/context.js';
+import { MetadataCache } from '../files/metadataCache.js';
 import { DcscHttpClient, type RequestCtx } from '../http/request.js';
 import { SessionStore } from '../session/SessionStore.js';
+import type { FeatureSpecSummary } from '../domain/featureDetails.js';
+import type { RawConfiguration } from '../model/types.js';
 export declare const CATALOG_TTL_MS: number;
-/** Time-boxed async cache that stores in-flight promises, so concurrent callers share one fetch and failures are not kept. */
+/**
+ * Time-boxed async cache that stores in-flight promises, so concurrent callers share one fetch and failures are not kept.
+ * With `stored`, values also survive a restart; the name keeps the keys of different caches apart.
+ */
 export declare class AsyncTtlCache<T> {
     #private;
     private readonly ttlMs;
-    constructor(ttlMs: number);
+    private readonly stored?;
+    constructor(ttlMs: number, stored?: {
+        name: string;
+        files: MetadataCache;
+    } | undefined);
     get(key: string, load: () => Promise<T>): Promise<T>;
+    /** A value already loaded or loading; never fetches. */
+    peek(key: string): Promise<T> | undefined;
 }
 export interface Cached<T> {
     value: T;
     at: number;
 }
-/**
- * Holds the pieces that outlive a single tool call: the HTTP client, the
- * long-TTL metadata caches, and the session store.
- */
 export declare class Runtime {
     #private;
     readonly config: Config;
@@ -28,6 +36,12 @@ export declare class Runtime {
     readonly sessions: SessionStore;
     readonly mipCatalogCache: Map<string, Cached<unknown>>;
     readonly referencesCache: AsyncTtlCache<unknown>;
+    /** Recalculations still running after a launch, by configuration handle. */
+    readonly recalculations: Map<string, Promise<void>>;
+    /** Supply and lifecycle by product, then by part code; undefined marks a part DCSC returned nothing for. */
+    readonly featureSpecCache: AsyncTtlCache<Map<string, FeatureSpecSummary | undefined>>;
+    /** Products opened only to look for a part, kept so that launching them next needs no second request. */
+    readonly launchTrees: AsyncTtlCache<RawConfiguration>;
     constructor(config: Config);
     get locale(): Locale;
     /** Overrides the process locale for subsequent newCtx/launch calls. */
@@ -62,6 +76,7 @@ export declare class Runtime {
      * release cadence, not within a session.
      */
     fabricOptions(ctx: RequestCtx, solution: SolutionContext): Promise<FabricOptions>;
+    get isClosing(): boolean;
     close(): Promise<void>;
 }
 /** Workspace-wide mutations compare the workspace revision even for configuration handles. */

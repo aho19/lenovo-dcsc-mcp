@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { planNativeManualCableSelection, assertNativeConnectionsRetained, stageNativeManualCableQuantity, importedManualCableSelections, } from '../domain/nativeManualCabling.js';
 import { resolveLinkedCloneGroup, projectHpcLinkedResponses } from '../domain/linkedCloneEdit.js';
 import { preserveUnconfiguredSelections } from '../domain/unconfigured.js';
@@ -10,6 +11,7 @@ import { autoConnect, readAutoConnectSettings, readConnectionGraph, readSwitchMa
 import { physicalIds } from '../domain/workspaceReferences.js';
 import { layoutToggleOverrides } from '../domain/floor.js';
 import { buildFloorState } from '../domain/floorWire.js';
+import { cloneRackMapping, newRackCloneId, RACK_CLONES_KEY, readRackClones, refreshCloneItems } from '../domain/rackQuantity.js';
 import { workspaceHardwareMode } from '../domain/workspaceWire.js';
 import { buildSwitchCalculationRequest, parseSwitchCalculationResponse, buildGeneratedSwitch } from '../domain/switchProvisioning.js';
 import { projectRackFiller, repriceRackFillers } from '../domain/rackFiller.js';
@@ -33,7 +35,6 @@ export async function syncLayout(rt, ws, rackArea, ctx, opts = {}) {
     const requestContext = { ...ctx, locale: ws.locale, solution: ws.solution };
     const mode = workspaceHardwareMode(ws.configurations.values());
     ws.rackArea = rackArea;
-    delete ws.serverState.rackCustomizationReady;
     const importedCablePlans = opts.preserveImportedManualCables
         ? importedManualCableSelections(manualCablingInput(ws)) : [];
     const customize = async () => {
@@ -159,7 +160,7 @@ export function workspaceNetworkState(ws) {
     const networking = (state.networkingInformation ?? {});
     const retained = {
         controllerExpansionMap: {}, clusterPreference: [], powerPreference: [], storageConnectionNetworks: [],
-        cloneRackMapping: {}, connections: [], autoConnectSettings: {}, switchMap: [],
+        connections: [], autoConnectSettings: {}, switchMap: [],
         virtualContainerIdMapping: {}, virtualContainerRule2ConfigMapping: {},
         virtualContainerInvalidRuleIdMapping: {}, vlhItems: [],
         cloneDependency: Object.fromEntries([...ws.configurations.values()].map((session) => [session.configurationId, [session.configurationId]])),
@@ -172,6 +173,7 @@ export function workspaceNetworkState(ws) {
     if (state.storageConnectionNetworks === undefined && networking.storageNetworks !== undefined) {
         retained.storageConnectionNetworks = structuredClone(networking.storageNetworks);
     }
+    retained.cloneRackMapping = cloneRackMapping(ws);
     retained.connections = readConnectionGraph(state);
     retained.switchMap = readSwitchMap(state);
     retained.autoConnectSettings = readAutoConnectSettings(state);
@@ -397,6 +399,16 @@ export function refreshRackMetadata(ws, refreshFeatures = false) {
         return session && usesCtoWire(session.mode)
             ? projectRackFiller(rack, { ...session.raw, id: session.configurationId }).rack : rack;
     });
+    refreshRackQuantityClones(ws);
+}
+/** Keeps rack-quantity clones in step with their source racks: dropped with the rack, one clone id per item. */
+export function refreshRackQuantityClones(ws) {
+    const stored = ws.serverState[RACK_CLONES_KEY];
+    if (!Array.isArray(stored) || stored.length === 0)
+        return;
+    const refreshed = refreshCloneItems(ws, readRackClones(ws), () => newRackCloneId(ws.locale.country));
+    if (!isDeepStrictEqual(refreshed, stored))
+        ws.serverState[RACK_CLONES_KEY] = refreshed;
 }
 export function acceptDerivedWorkspaceConfigurations(ws, response) {
     if (response && typeof response === 'object' && Array.isArray(response.configurations)) {
@@ -404,6 +416,10 @@ export function acceptDerivedWorkspaceConfigurations(ws, response) {
         response = { ...wrapper, configurations: wrapper.configurations
                 .map(configuration => configuration && typeof configuration === 'object' && !Array.isArray(configuration)
                 ? withDerivedPlacements(configuration, wrapper) : configuration) };
+        const recalculated = new Set(wrapper.configurations.map(configuration => configuration?.id));
+        for (const session of ws.configurations.values())
+            if (recalculated.has(session.configurationId))
+                session.primed = true;
     }
     const aliases = new Map([...storagePhysicalTemplateIds(ws)].filter(([id, template]) => id !== template));
     const current = [...ws.configurations.values()].map(session => session.raw);
@@ -444,9 +460,6 @@ export function acceptWorkspaceConfigurations(ws, values) {
             throw new Error(`DCSC returned an unknown, duplicate or incomplete configuration ${id}. Workspace was not committed.`);
         }
         seen.add(id);
-        if (Array.isArray(ws.serverState.rackCustomizationReady)) {
-            ws.serverState.rackCustomizationReady = ws.serverState.rackCustomizationReady.filter(value => value !== id);
-        }
         session.raw = { ...preserveUnconfiguredSelections(session.raw, projectAutoDerivedSelections(raw, ws.serverState.autoDerivedResults).configuration),
             quantity: session.raw.quantity ?? 1,
             ...Object.fromEntries(['selectedStorageNetwork', 'selectedTopologies', 'nodeRole', 'name']

@@ -1,4 +1,5 @@
 import { availablePrice, configurationListPrice } from '../domain/pricing.js';
+import { isObject } from '../util/coerce.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 /**
@@ -16,8 +17,8 @@ import { PAGE_BYTE_BUDGET } from '../config/constants.js';
  * the context window the whole design exists to protect.
  */
 /** Descriptions carry markup and boilerplate; list views get a short form. */
-function shortDesc(text, max = 90) {
-    const clean = text.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+export function shortDesc(text, max = 90) {
+    const clean = text.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
     return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
 function round(n) {
@@ -67,6 +68,10 @@ function findResource(tracker, labelPattern) {
     }
     return undefined;
 }
+/** Constraints on one line each, e.g. `Memory: "16/32 Slots"`. */
+export function formatConstraints(constraints) {
+    return Object.fromEntries(constraints.map(({ name, used, capacity, unit, breached }) => [name, `${used}/${capacity}${unit ? ` ${unit}` : ''}${breached ? ' BREACHED' : ''}`]));
+}
 /** The configurator's Resource Tracker panel: slot and bay occupancy exactly as DCSC reports it. */
 export function projectResourceTrackers(raw) {
     return (raw.resourceTrackers ?? []).map((tracker) => ({
@@ -81,18 +86,29 @@ export function projectConfigurationErrors(index) {
         .filter((ref) => (ref.section.errors ?? []).length > 0)
         .map((ref) => ({ tab: ref.tab, subTab: ref.subTab, section: ref.title, errors: ref.section.errors }));
 }
-const LIST_PRICE_DISCLAIMER = 'List price for the stated country and currency. Not a quote; partner and bid pricing require a Lenovo login.';
+const MAX_CODES_PER_RULE_TERM = 12;
+const cleanRuleText = (text) => text.replace(/\((?:REMOVETAG|T):[^)]*\)|\[T:\]|##/g, '');
+/** One readable line per rule error; DCSC messages carry ##markers##, internal tags and HTML. */
+export function summarizeRuleErrors(errors) {
+    return errors.flatMap(({ section, errors: entries }) => entries.map((entry) => {
+        const error = isObject(entry) ? entry : { message: entry };
+        const terms = Object.entries(isObject(error['hoverMap']) ? error['hoverMap'] : {}).flatMap(([term, members]) => {
+            const codes = (Array.isArray(members) ? members : []).flatMap((member) => isObject(member) && typeof member['featureCode'] === 'string' ? [member['featureCode']] : []);
+            const isNamedInMessage = codes.length === 1 && term.includes(`[${codes[0]}]`);
+            return codes.length === 0 || isNamedInMessage ? [] : [[cleanRuleText(term), codes.slice(0, MAX_CODES_PER_RULE_TERM)]];
+        });
+        return {
+            section,
+            message: shortDesc(cleanRuleText(String(error['message'] ?? 'DCSC rule error')), 600),
+            ...(terms.length > 0 ? { parts: Object.fromEntries(terms) } : {}),
+        };
+    }));
+}
 /** L0 — what every tool returns as its header. */
 export function projectSummary(opts) {
     const { raw, index } = opts;
+    const quantity = raw.quantity ?? 1;
     const totalPrice = configurationListPrice(raw);
-    const tabs = index.tabs.map((title) => {
-        const sections = index.sections.filter((s) => s.tab === title);
-        const selected = sections.reduce((n, s) => n + (s.section.results?.filter((r) => r.code).length ?? 0), 0);
-        // The exact DCSC title is also the accepted tab selector. Publishing it as
-        // an id gives callers a stable value to pass back without slug guessing.
-        return { id: title, title, sections: sections.length, selected };
-    });
     return {
         session: opts.sessionId,
         revision: opts.revision,
@@ -103,176 +119,113 @@ export function projectSummary(opts) {
         },
         currency: opts.currency,
         country: opts.country,
-        quantity: raw.quantity ?? 1,
-        unitPrice: availablePrice(raw.unitPrice, raw.priceNotAvailable === true),
-        totalPrice,
-        extendedPrice: totalPrice === null ? null : round(totalPrice * (raw.quantity ?? 1)),
-        priceAvailable: totalPrice !== null,
+        quantity,
         priceType: 'LIST',
-        pricedAt: new Date(opts.pricedAt).toISOString(),
-        tabs,
-        constraints: projectConstraints(raw),
-        disclaimer: LIST_PRICE_DISCLAIMER,
+        tabs: index.tabs,
+        ...(raw.awaitsRecalculation ? { note: 'DCSC is still pricing this launch. The next call that reads or changes it has the price.' } : {
+            totalPrice,
+            ...(quantity > 1 ? { extendedPrice: totalPrice === null ? null : round(totalPrice * quantity) } : {}),
+            constraints: formatConstraints(projectConstraints(raw)),
+        }),
     };
 }
 /** L1 — sections with current selections inlined, but no feature lists. */
 export function projectTab(opts) {
     const refs = opts.index.sections.filter((s) => s.tab.toLowerCase() === opts.tab.toLowerCase());
-    const sections = refs.map((ref) => projectSection(ref, opts.index));
     const subtotal = refs.some((ref) => ref.section.priceNotAvailable === true)
         ? null : round(refs.reduce((sum, ref) => sum + (availablePrice(ref.section.totalPrice) ?? 0), 0));
     return {
-        session: opts.sessionId,
         revision: opts.revision,
         currency: opts.currency,
         tab: refs[0]?.tab ?? opts.tab,
-        tabId: refs[0]?.tab ?? opts.tab,
         tabSubtotal: subtotal,
-        sections,
-        next: `dcsc_configuration_get(session, view: "options", section: "<id>") to see the options in a section`,
+        sections: Object.fromEntries(refs.map((ref) => [ref.id, projectSection(ref, opts.index)])),
     };
 }
 function projectSection(ref, index) {
     const features = index.features.filter((f) => f.section === ref.id);
-    const prices = features.map((f) => f.unitPrice).filter((p) => Number.isFinite(p));
-    const selected = (ref.section.results ?? [])
-        .filter((r) => r.code)
-        .map((r) => {
-        const code = r.code;
-        const feature = features.find((f) => f.code === code);
-        return {
-            code,
-            qty: r.quantity ?? 1,
-            desc: shortDesc(feature?.description ?? '', 70),
-            price: round(feature?.unitPrice ?? r.cost ?? 0),
-        };
-    });
+    const selected = features.filter((f) => f.selectedQty > 0);
     return {
-        id: ref.id,
-        // `name` has always carried the human title here. Keep it, but publish
-        // DCSC's internal name too: it is the identifier mutations resolve against,
-        // and it was previously invisible from every listing.
-        name: ref.title,
-        sectionName: ref.name,
-        subTab: ref.subTab,
-        required: ref.section.required === true,
-        single: ref.section.singleEntry === true,
-        selected,
+        title: ref.title,
+        ...(ref.section.required === true ? { required: true } : {}),
+        ...(ref.section.singleEntry === true ? { single: true } : {}),
+        ...(selected.length > 0 ? { selected: selected.map((f) => optionRow(f)) } : {}),
         options: features.length,
-        priceRange: prices.length > 0 ? [round(Math.min(...prices)), round(Math.max(...prices))] : null,
     };
 }
-/**
- * L2 — one line per feature.
- *
- * Prices are shown as a delta against the current selection where one exists.
- * "This CPU is +$4,200" is the question actually being asked; absolute list
- * prices force arithmetic the model routinely gets wrong.
- */
-export function projectOptions(opts) {
-    const { items, index } = opts;
-    // Basis for the delta: the selected item in the section being listed.
-    let basis;
-    let priceBasis = 'absolute unit list price';
-    if (opts.section) {
-        basis = index.features.find((f) => f.section === opts.section && f.selectedQty > 0);
-        if (basis)
-            priceBasis = `delta vs currently selected ${basis.code}`;
-    }
-    const lines = items.map((f) => ({
+function optionRow(f, basis, supply) {
+    return {
         code: f.code,
         desc: shortDesc(f.description),
-        tabId: f.tab,
-        sectionId: f.section,
-        sectionName: f.sectionName ?? '',
-        configure: { section: f.section, code: f.code },
+        price: round(f.unitPrice),
         ...(basis ? { delta: round(f.unitPrice - basis.unitPrice) } : {}),
-        unit: round(f.unitPrice),
         ...(f.selectedQty > 0 ? { sel: f.selectedQty } : {}),
         ...(f.max > 1 ? { max: f.max } : {}),
-    }));
-    const view = {
-        session: opts.sessionId,
-        revision: opts.revision,
-        currency: opts.currency,
-        ...(opts.section !== undefined ? { section: opts.section } : {}),
-        ...(opts.section !== undefined
-            ? { name: index.sectionById.get(opts.section)?.title }
-            : {}),
-        ...(opts.query !== undefined ? { query: opts.query } : {}),
-        ...(opts.tab !== undefined ? { tab: opts.tab } : {}),
-        ...(opts.filter !== undefined ? { filter: opts.filter } : {}),
-        priceBasis,
-        page: { offset: opts.offset, limit: opts.limit, total: opts.total },
-        options: lines,
+        ...(supply ? { supply: supply.get(f.code) ?? 'unknown' } : {}),
+        ...(f.otherSections ? { alsoIn: f.otherSections.length } : {}),
     };
-    // Reserve continuation text before trimming so it participates in the byte
-    // budget. enforceBudget recalculates its offset from the options retained.
-    if (opts.offset < opts.total && items.length > 0)
-        view.next = continuation(view);
-    return enforceBudget(view, opts.maxBytes ?? PAGE_BYTE_BUDGET);
 }
 /**
- * Degrades a view that exceeds its byte budget rather than letting it through.
- * Drops trailing options and records what was hidden.
+ * L2 — one line per feature, grouped by section so the section is stated once.
+ *
+ * Trailing rows are dropped to fit the byte budget; `next` continues from the last row kept.
  */
-export function enforceBudget(view, maxBytes) {
-    let current = withContinuation(view);
-    while (jsonBytes(current) > maxBytes &&
-        current.options.length > 1) {
-        const keep = Math.max(1, Math.floor(current.options.length * 0.75));
-        current = {
-            ...current,
-            options: current.options.slice(0, keep),
-            truncated: { shown: keep, total: view.page.total },
+export function projectOptions(opts) {
+    const basis = opts.section
+        ? opts.index.features.find((f) => f.section === opts.section && f.selectedQty > 0) : undefined;
+    const rows = opts.items.map((f) => ({ section: f.section, row: optionRow(f, basis, opts.supply) }));
+    const project = (count) => {
+        const options = {};
+        for (const { section, row } of rows.slice(0, count))
+            (options[section] ??= []).push(row);
+        const nextOffset = opts.offset + count;
+        return {
+            revision: opts.revision,
+            currency: opts.currency,
+            total: opts.total,
+            ...(opts.offeredIn !== undefined ? { offeredIn: opts.offeredIn } : {}),
+            options,
+            ...(count > 0 && nextOffset < opts.total ? { next: { tool: 'dcsc_configuration_get', arguments: {
+                        session: opts.sessionId,
+                        view: 'options',
+                        ...(opts.query !== undefined ? { query: opts.query } : {}),
+                        ...(opts.tab !== undefined ? { tab: opts.tab } : {}),
+                        ...(opts.section !== undefined ? { section: opts.section } : {}),
+                        ...(opts.filter !== undefined && opts.filter !== 'all' ? { filter: opts.filter } : {}),
+                        ...(opts.supply ? { supply: true } : {}),
+                        limit: opts.limit,
+                        offset: nextOffset,
+                    } } } : {}),
         };
-        current = withContinuation(current);
-    }
-    return withContinuation(current);
-}
-function withContinuation(view) {
-    const nextOffset = view.page.offset + view.options.length;
-    if (view.options.length === 0 || nextOffset >= view.page.total) {
-        const { next: _next, ...withoutNext } = view;
-        return withoutNext;
-    }
-    return { ...view, next: continuation(view) };
-}
-function continuation(view) {
-    return { tool: 'dcsc_configuration_get', arguments: {
-            session: view.session,
-            view: 'options',
-            ...(view.query !== undefined ? { query: view.query } : {}),
-            ...(view.tab !== undefined ? { tab: view.tab } : {}),
-            ...(view.section !== undefined ? { section: view.section } : {}),
-            ...(view.filter !== undefined ? { filter: view.filter } : {}),
-            limit: view.page.limit,
-            offset: view.page.offset + view.options.length,
-        } };
+    };
+    let count = rows.length;
+    while (count > 1 && jsonBytes(project(count)) > (opts.maxBytes ?? PAGE_BYTE_BUDGET))
+        count--;
+    return project(count);
 }
 /** L3 — full detail. Descriptions are never truncated here. */
 export function projectFeatureDetail(index, raw, code) {
-    const hits = index.byCode.get(code);
-    const f = hits?.[0];
+    const hits = index.byCode.get(code) ?? [];
+    const f = hits.find((hit) => hit.selectedQty > 0) ?? hits[0];
     if (!f)
         return undefined;
+    const otherSections = hits.filter((hit) => hit !== f).map((hit) => hit.section);
     const attributes = findAttributes(raw, code);
     return {
         code: f.code,
         description: f.description,
-        tab: f.tab,
         section: f.section,
-        sectionTitle: f.sectionTitle,
-        sectionName: f.sectionName ?? '',
-        min: f.min,
+        ...(otherSections.length > 0 ? { otherSections } : {}),
+        ...(f.min > 0 ? { min: f.min } : {}),
         max: f.max,
-        unitPrice: round(f.unitPrice),
-        selectedQty: f.selectedQty,
-        ...(f.category !== undefined ? { category: f.category } : {}),
-        eccnRestricted: f.eccnRestricted,
+        price: round(f.unitPrice),
+        ...(f.selectedQty > 0 ? { sel: f.selectedQty } : {}),
+        ...(f.eccnRestricted ? { eccnRestricted: true } : {}),
         ...(attributes ? { attributes } : {}),
     };
 }
+/** Attributes that only restate the code, price or description of the part. */
+const isRestatedAttribute = (name) => name.startsWith('#') || name === 'description';
 /**
  * Pulls `attributeMap` straight from the raw tree.
  *
@@ -292,7 +245,7 @@ function findAttributes(raw, code) {
                         return undefined;
                     const out = {};
                     for (const [k, v] of Object.entries(map)) {
-                        if (v != null && v !== '')
+                        if (v != null && v !== '' && !isRestatedAttribute(k))
                             out[k] = v;
                     }
                     return Object.keys(out).length > 0 ? out : undefined;

@@ -11,6 +11,9 @@ export interface SupplyStatusResult {
     shippingStatus: string[];
     raw: unknown;
 }
+export type SupplyLevel = 'available' | 'limited' | 'at-risk' | 'constrained' | 'end-of-life' | 'unknown';
+/** Decodes shippingStatus as the website does, e.g. `available` or `at-risk (available week 1-2, at-risk week 3-13)`. */
+export declare function describeSupply(shippingStatus: readonly string[] | undefined): string;
 export interface FetchEsdInfoInput {
     action: 'info' | 'alternative';
     payload: Record<string, unknown>;

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { compareScenarios, sizeScaleOut } from '../app/compare.js';
-import { launchEntry, LAUNCH_MODES } from '../app/launchEntry.js';
+import { launchEntry, LAUNCH_MODES, MAX_LAUNCHES } from '../app/launchEntry.js';
 import { assertWorkspaceRevision } from '../app/serviceHelpers.js';
 import { BASKETS } from '../app/standalone.js';
 import { inspectValidationJobs } from '../app/validation.js';
@@ -25,15 +25,6 @@ const expectedRevision = z.number().int().min(1).optional().describe('Workspace 
 const pageOffset = z.number().int().min(0).optional().default(0);
 const pageLimit = z.number().int().min(1).max(1000).optional().default(20);
 const detailPath = z.array(z.string()).optional().describe('From a continuation.');
-const workspaceViewSchema = z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('summary'), path: detailPath, offset: pageOffset, limit: pageLimit }),
-    z.object({ kind: z.literal('layout'), path: detailPath, offset: pageOffset, limit: pageLimit }),
-    z.object({ kind: z.literal('baskets'), basket: z.enum(BASKETS).optional().describe('The basket to read when the workspace holds several.'),
-        offset: pageOffset, limit: pageLimit }),
-    z.object({ kind: z.literal('history') }),
-    z.object({ kind: z.literal('validation'), jobId: z.string().optional().describe('One saved job to inspect.'), path: detailPath,
-        offset: pageOffset, limit: pageLimit }),
-]);
 const compareSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('scenarios'), sessions: z.array(z.string()).min(2).max(6).describe('Session or workspace ids.'),
         nodes: z.number().int().min(1).max(10000).optional().describe('Scale each scenario to this many nodes.') }),
@@ -43,15 +34,20 @@ const compareSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('insights'), session: z.string(),
         insight: z.enum(['serviceSaving', 'flagSummary']).optional().default('serviceSaving') }),
 ]);
+function launchSummary(session, revision) {
+    return projectSummary({ sessionId: session.id, revision, raw: session.raw, index: session.index,
+        currency: session.locale.currency, country: session.locale.country });
+}
 export function registerSessionTools(server, service) {
     server.registerTool('dcsc_launch', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         title: 'Start configuring',
-        description: 'Opens a configuration, reference solution, software or services basket, or loads the Unconfigured options of a session. Pass session to add to an existing workspace.',
+        description: 'Opens a configuration, reference solution, software or services basket, or loads the Unconfigured options of a session.',
         inputSchema: {
             mode: z.enum(LAUNCH_MODES).optional().default('cto')
                 .describe('cto, lfo (preconfigured) or lfo-as-cto for hardware; reference-solution; software; services; unconfigured.'),
-            productCode: z.string().optional().describe('Product code, e.g. "7D73CTO1WW". Required for hardware and services.'),
+            productCode: z.union([z.string(), z.array(z.string()).min(1).max(MAX_LAUNCHES)]).optional()
+                .describe('E.g. "7D73CTO1WW"; a list opens several hardware products at once.'),
             sid: z.string().max(160).optional().describe('Reference solution SID or CRN id, for mode reference-solution.'),
             session: z.string().optional().describe('Existing workspace to add to, or the configuration for mode unconfigured.'),
             expectedRevision,
@@ -59,41 +55,33 @@ export function registerSessionTools(server, service) {
             solutionMode: z.string().optional(),
             replace: z.boolean().optional().default(false).describe('Software and services: reset the basket.'),
             refresh: z.boolean().optional().default(false).describe('Software and services: reload the catalog and keep selections.'),
-            productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: quantity of the serviced product.'),
-            productDescription: z.string().optional().describe('Services: description of the serviced product.'),
+            productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: serviced product quantity.'),
+            productDescription: z.string().optional().describe('Services: serviced product description.'),
             subCategory: z.string().optional().default('Point of Sale').describe('Services: sub-category.'),
         },
     }, async (args) => guard(async () => {
         const outcome = await launchEntry(service, args);
-        if (outcome.kind === 'configuration' || outcome.kind === 'unconfigured') {
-            const session = outcome.session;
-            const workspace = requireWorkspaceOf(service, session.id);
-            return {
-                workspace: workspace.id,
-                ...projectSummary({
-                    sessionId: session.id,
-                    revision: workspace.revision,
-                    raw: session.raw,
-                    index: session.index,
-                    currency: session.locale.currency,
-                    country: session.locale.country,
-                    pricedAt: session.pricedAt,
-                }),
-                ...(outcome.kind === 'configuration'
+        if (outcome.kind === 'hardware') {
+            const { solutionMode, launched } = outcome;
+            const { id, revision } = requireWorkspaceOf(service, launched[0].session.id);
+            const configurations = launched.map(({ session, productCode, availableIn, outOfCatalog }) => ({
+                ...launchSummary(session, revision),
+                availableIn,
+                ...(outOfCatalog
                     ? {
-                        solutionMode: outcome.solutionMode,
-                        availableIn: outcome.availableIn,
-                        ...(outcome.outOfCatalog
-                            ? {
-                                warning: `${args.productCode} is not in the "${outcome.solutionMode}" catalog ` +
-                                    `(it belongs to: ${outcome.availableIn.join(', ')}). This session will configure and price ` +
-                                    'normally, but exporting it and importing it back under this mode will fail. ' +
-                                    `Relaunch with solutionMode "${outcome.availableIn[0]}" unless you have a reason not to.`,
-                            }
-                            : {}),
+                        warning: `${productCode} is not in the "${solutionMode}" catalog ` +
+                            `and an export of it cannot be imported back. Relaunch with solutionMode "${availableIn[0]}".`,
                     }
-                    : { note: 'Unconfigured options are loaded; read them with dcsc_configuration_get and edit them with dcsc_configure.' }),
-            };
+                    : {}),
+            }));
+            return configurations.length === 1
+                ? { workspace: id, ...configurations[0], solutionMode }
+                : { workspace: id, revision, solutionMode, configurations: configurations.map(({ revision: _revision, ...rest }) => rest) };
+        }
+        if (outcome.kind === 'unconfigured') {
+            const { id, revision } = requireWorkspaceOf(service, outcome.session.id);
+            return { workspace: id, ...launchSummary(outcome.session, revision),
+                note: 'Unconfigured options are loaded; read them with dcsc_configuration_get and edit them with dcsc_configure.' };
         }
         if (outcome.kind === 'reference-solution') {
             const { result } = outcome;
@@ -165,7 +153,7 @@ export function registerSessionTools(server, service) {
             label: s.label?.slice(0, 128), product: s.product.code,
             description: s.product.description.slice(0, 60),
             revision: service.sessions.getWorkspace(s.workspaceId)?.revision,
-            totalPrice: s.raw.totalPrice ?? null, currency: s.locale.currency,
+            ...(s.raw.awaitsRecalculation ? {} : { totalPrice: s.raw.totalPrice ?? null }), currency: s.locale.currency,
             updatedAt: new Date(s.lastAccessAt).toISOString() }));
         const standalone = service.sessions.listWorkspaces()
             .filter(ws => ws.configurations.size === 0 && (!args.session || ws.id === args.session))
@@ -240,21 +228,26 @@ export function registerSessionTools(server, service) {
         description: 'Reads a configuration or workspace: summary, rack and floor layout, standalone baskets, undo history or saved validation jobs. Follow continuations.',
         inputSchema: {
             session: z.string(),
-            view: workspaceViewSchema.optional().describe('What to read; default summary.'),
-            expectedRevision: z.number().int().min(1).optional().describe('From a continuation.'),
+            view: z.enum(['summary', 'layout', 'baskets', 'history', 'validation']).optional().default('summary'),
+            path: detailPath.describe('Collection to page: a key of totals, e.g. ["cables"], or from a continuation. Needs expectedRevision.'),
+            jobId: z.string().optional().describe('validation: one saved job.'),
+            basket: z.enum(BASKETS).optional().describe('baskets: which one, when there are several.'),
+            offset: pageOffset,
+            limit: pageLimit,
+            expectedRevision,
         },
     }, async (args) => guard(async () => {
-        const view = args.view ?? { kind: 'summary', offset: 0, limit: 20 };
-        switch (view.kind) {
+        const { view = 'summary', path, offset = 0, limit = 20 } = args;
+        switch (view) {
             case 'history': return inspectHistory(service, args.session);
-            case 'baskets': return inspectBaskets(service, { session: args.session, basket: view.basket, offset: view.offset, limit: view.limit });
+            case 'baskets': return inspectBaskets(service, { session: args.session, basket: args.basket, offset, limit });
             case 'validation': {
                 const workspace = requireWorkspaceOf(service, args.session);
                 return { session: args.session, revision: workspace.revision,
-                    ...inspectValidationJobs(service, { session: args.session, jobId: view.jobId, path: view.path ?? [], offset: view.offset, limit: view.limit }) };
+                    ...inspectValidationJobs(service, { session: args.session, jobId: args.jobId, path: path ?? [], offset, limit }) };
             }
-            default: return inspectWorkspace(service, { session: args.session, view: view.kind, path: view.path, offset: view.offset,
-                limit: view.limit, expectedRevision: args.expectedRevision });
+            default: return inspectWorkspace(service, { session: args.session, view, path, offset,
+                limit, expectedRevision: args.expectedRevision });
         }
     }, 'dcsc_workspace_get failed'));
     server.registerTool('dcsc_compare', {

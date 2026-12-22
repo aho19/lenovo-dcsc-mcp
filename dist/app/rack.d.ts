@@ -4,7 +4,7 @@ import { selectedPowerLines, type PduCatalog, type PduOption } from '../domain/p
 import { type RackedClonePlacement } from '../domain/physicalClone.js';
 import { type NestedNodePlacement } from '../domain/nestedPhysical.js';
 import { type RequestCtx } from '../http/request.js';
-import type { ConfigSession, PduSelection } from '../model/session.js';
+import type { ConfigSession, PduSelection, WorkspaceSession } from '../model/session.js';
 import { type ScaleOutPlan } from './serviceHelpers.js';
 import type { Runtime } from './runtime.js';
 /**
@@ -34,7 +34,7 @@ export declare function scaleOut(rt: Runtime, opts: {
  * a rackArea entry pointing at an id with no matching configuration makes the
  * export endpoint fail with "Index 0 out of bounds for length 0".
  */
-export declare function addRack(rt: Runtime, sessionHandle: string, rackCode: string, ctx: RequestCtx, expectedRevision?: number, containedConfiguration?: string): Promise<LayoutResult>;
+export declare function addRack(rt: Runtime, sessionHandle: string, rackCode: string, ctx: RequestCtx, expectedRevision?: number, contents?: Array<Omit<RackPlacement, 'rackId'>>): Promise<LayoutResult>;
 /** Website Add Hardware on a rack: DCSC places the catalog product, then it is launched and customized as a configuration. */
 export declare function addHardware(rt: Runtime, sessionHandle: string, opts: {
     rackId: string;
@@ -68,6 +68,24 @@ export declare function placeInRack(rt: Runtime, sessionHandle: string, opts: {
         session: string;
     };
 }>;
+export type RackPlacement = {
+    rackId: string;
+    sessionId: string;
+    position?: number | undefined;
+};
+/** Most items one batched placement accepts; DCSC validates the whole layout in one request either way. */
+export declare const MAX_BATCH_PLACEMENTS = 100;
+/**
+ * Places or moves several items with one layout round trip: one envelope
+ * lookup, then a single customize/derive/customize sequence for the batch,
+ * the same sequence a CFXML import uses for its whole layout. Every
+ * placement must be accepted or nothing is committed.
+ */
+export declare function placeManyInRack(rt: Runtime, sessionHandle: string, opts: {
+    placements: RackPlacement[];
+    expectedRevision?: number | undefined;
+    ctx: RequestCtx;
+}): Promise<LayoutResult>;
 type LayoutEditOptions = {
     action: 'unplace' | 'remove' | 'detach' | 'arrange';
     configurationId?: string | undefined;
@@ -183,5 +201,20 @@ export declare function configurePdu(rt: Runtime, sessionHandle: string, rackId:
         availableLineCords: PduOption[];
         warning?: string | undefined;
     } | undefined;
+}>;
+/**
+ * The Summary 'Quantity' input on a rack line: N identical racks with the same contents.
+ *
+ * The website sends no quantity to DCSC; it adds N-1 clone racks to the floor grid and
+ * cloneRackMapping, and export_zip expands them into N copies of the rack's product lines.
+ * See domain/rackQuantity.ts for the captured contract.
+ */
+export declare function setRackQuantity(rt: Runtime, sessionHandle: string, opts: {
+    rackId: string;
+    quantity: number;
+    expectedRevision?: number | undefined;
+}): Promise<{
+    workspace: WorkspaceSession;
+    quantity: number;
 }>;
 export {};

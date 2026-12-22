@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { nativeManualSourceConfigurationId, stageNativeManualConnection, planNativeManualCableSelection, assertNativeConnectionsRetained, seedNativeManualRoutes, selectNativeManualSourcePort, selectNativeManualSourceGroup, stageNativeManualCableQuantity, filterNativeManualCableChoices, } from '../domain/nativeManualCabling.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { inspectManualCabling as projectManualCabling, stageManualConnectionEdit, applyManualConnectionDistance, applyAcceptedManualCablePhysicalState, commitManualConnectionEdit, projectManualConnection, manualConnectionId, } from '../domain/manualCabling.js';
@@ -31,13 +32,27 @@ export async function runAutoConnect(rt, sessionHandle, ctx, expectedRevision, s
         return autoConnectDraft(rt, workspace, ctx);
     });
 }
+/** Ports share their endpoint's identity, so list it once with the port numbers under each connector name. */
+function groupPortsByEndpoint({ connections, ports }) {
+    const endpoints = new Map();
+    for (const { configurationId, code, rackId, position, name, number, topologies } of ports) {
+        const endpoint = endpoints.get(configurationId) ?? { configurationId, code, rackId, position, ports: [] };
+        endpoints.set(configurationId, endpoint);
+        const group = endpoint.ports.find(port => port.name === name && isDeepStrictEqual(port.topologies, topologies));
+        if (group)
+            group.numbers.push(number);
+        else
+            endpoint.ports.push({ name, numbers: [number], topologies });
+    }
+    return { connections, endpoints: [...endpoints.values()] };
+}
 export function inspectManualCabling(rt, handle, expectedWorkspaceRevision) {
     const workspace = rt.sessions.getWorkspace(handle);
     if (!workspace)
         throw new Error('Workspace not found.');
     assertWorkspaceRevision(workspace, expectedWorkspaceRevision);
     return { workspace: workspace.id, revision: workspace.revision,
-        report: projectManualCabling(manualCablingInput(workspace)) };
+        report: groupPortsByEndpoint(projectManualCabling(manualCablingInput(workspace))) };
 }
 async function refreshManualCableChoices(rt, input, connectionId, ctx) {
     const matches = input.connections.map((row, index) => ({ row: row, index }))
@@ -185,7 +200,7 @@ export async function inspectNativeManualCabling(rt, handle, request) {
             const row = stageNativeManualConnection(input, { ...request, cablePart: String(cable.featureCode), distance });
             const plan = planNativeManualCableSelection({ ...input, connections: [...input.connections, row] }, row);
             return { part: plan.code, description: cable.description ?? null, option: cable.optionCode ?? null,
-                price: cable.price ?? null, length: cable.length ?? null, selection: plan };
+                price: cable.price ?? null, length: cable.length ?? null, quantity: plan.quantity };
         }
         catch {
             return null;

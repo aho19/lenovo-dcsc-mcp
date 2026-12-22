@@ -194,8 +194,8 @@ function nativeHardwareEvent(workspace, id, command) {
         asVLH: item?.asVLH === true || raw?.asVLH === true,
     };
 }
-export function addHistoryFactory(configurationId) {
-    return (_before, after) => nativeHardwareEvent(after, configurationId, 'ADD');
+export function addHistoryFactory(...configurationIds) {
+    return (_before, after) => configurationIds.flatMap(id => nativeHardwareEvent(after, id, 'ADD') ?? []);
 }
 export function replicateHistoryFactory(sourceId, command, quantity, resultId) {
     return (before, after) => {
@@ -242,19 +242,19 @@ export function updateHistoryFactory(configurationId) {
         return nativeHardwareEvent(after, configurationId, 'UPDATE');
     };
 }
-export function moveHistoryFactory(id) {
-    return (before, after) => {
+export function moveHistoryFactory(...ids) {
+    return (before, after) => ids.flatMap(id => {
         const configurationId = historyConfigurationId(before, id);
         const previous = findHistoryPhysical(before, id) ?? findHistoryPhysical(before, configurationId);
         const current = findHistoryPhysical(after, id) ?? findHistoryPhysical(after, configurationId);
         if (!current)
-            return undefined;
+            return [];
         if (previous &&
             previous.parentId === current.parentId &&
             previous.position === current.position)
-            return undefined;
-        return nativeHardwareEvent(after, historyString(current.item.id), 'MOVE');
-    };
+            return [];
+        return nativeHardwareEvent(after, historyString(current.item.id), 'MOVE') ?? [];
+    });
 }
 export function removeHistoryFactory(id) {
     return (before, after) => {

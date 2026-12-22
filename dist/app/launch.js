@@ -5,11 +5,11 @@ import { hardwareModeFamily, hardwareEndpointFamily, usesCtoWire } from '../doma
 import { applySoftwareDerivePatch, isSoftwareDerivePatch } from '../domain/softwareDerive.js';
 import { mergeLfoSoftwareTab } from '../domain/lfoWire.js';
 import { buildAutoDeriveRequest, buildGroups, newConfigurationId, reduceConfiguration, } from '../domain/reduce.js';
-import { withDerivedPlacements, mergeDerivedConfigurations } from '../domain/rack.js';
+import { withDerivedPlacements } from '../domain/rack.js';
 import { readStorageConnectionNetworks, managedStorageComponentIds, configurationCloneDependency, storagePhysicalTemplateIds, } from '../domain/storagePreferences.js';
 import { invalidateConnectionGraph } from '../domain/cabling.js';
 import { physicalIds, removeWorkspaceReferences } from '../domain/workspaceReferences.js';
-import { buildRackRecustomizePlan, parseRackRecustomizeResult } from '../domain/rackRecustomize.js';
+import { buildRackRecustomizeBody, parseRackRecustomizeResult } from '../domain/rackRecustomize.js';
 import { configIdTargetCodes } from '../domain/configIdFeatures.js';
 import { projectAutoDerivedSelections } from '../domain/autoDerivedSelections.js';
 import { buildLfoHardwareDeriveRequest } from '../domain/lfoWire.js';
@@ -21,18 +21,6 @@ import { addHistoryFactory, catalogCodeSet, configurationControlsHistoryFactory,
 import { errorMessage } from '../util/coerce.js';
 import { autoDerivePath, launchPath, launchQuery } from '../domain/endpoints.js';
 import { acceptDerivedWorkspaceConfigurations, acceptWorkspaceConfigurations, prepareConfigIdsDraft, refreshRackMetadata, refreshStorageLayoutDraft } from './workspaceRefresh.js';
-/**
- * Control-flow marker for "priming was deliberately not attempted".
- *
- * Distinguishes a preconfigured model with nothing to derive from a real
- * priming failure, so the latter still gets logged as a warning.
- */
-class SkipPriming extends Error {
-    constructor() {
-        super('priming skipped: no configurable sections');
-        this.name = 'SkipPriming';
-    }
-}
 /**
  * Which solution modes' catalogs contain each of these product codes.
  *
@@ -62,10 +50,22 @@ export async function modesContaining(rt, ctx, codes) {
     }
     return out;
 }
-/**
- * Launches a configuration and opens a session within a workspace.
- */
+function launchTreeKey(ctx, solution, productCode) {
+    return JSON.stringify([ctx.locale, solution.solutionMode, productCode]);
+}
+/** What DCSC offers for a product in a solution mode, without opening a session. */
+export function launchTree(rt, productCode, solution, ctx) {
+    return rt.launchTrees.get(launchTreeKey(ctx, solution, productCode), async () => (await rt.http.send({
+        endpoint: 'cto_launch', method: 'POST', path: launchPath('cto', productCode), query: launchQuery(solution.solutionMode),
+        body: { kind: 'json', value: {} }, responseKind: 'json', timeoutClass: 'interactive', ctx: { ...ctx, solution },
+    })).raw);
+}
+/** Launches a configuration and opens a session within a workspace. */
 export async function launch(rt, opts) {
+    return (await launchAll(rt, [opts.productCode], opts))[0];
+}
+/** Launches several products into one workspace, all or none. */
+export async function launchAll(rt, productCodes, opts) {
     const workspace = opts.workspaceId ? rt.sessions.getWorkspace(opts.workspaceId) : undefined;
     if (opts.workspaceId && !workspace)
         throw new Error(`Workspace ${opts.workspaceId} not found`);
@@ -73,18 +73,19 @@ export async function launch(rt, opts) {
         throw new Error('expectedRevision requires an existing workspace.');
     if (workspace)
         assertWorkspaceRevision(workspace, opts.expectedRevision);
-    const prepared = await prepareLaunch(rt, { ...opts, ...(workspace ? { workspaceId: workspace.id } : {}) });
-    const result = await rt.sessions.createManyAtomic([prepared], {
+    const prepared = await Promise.all(productCodes.map(productCode => prepareLaunch(rt, { ...opts, productCode, ...(workspace ? { workspaceId: workspace.id } : {}) })));
+    const result = await rt.sessions.createManyAtomic(prepared, {
         remoteApplied: true,
-        actionHistory: addHistoryFactory(prepared.configurationId),
+        actionHistory: addHistoryFactory(...prepared.map(input => input.configurationId)),
         ...(workspace ? { workspaceHandle: workspace.id, expectedRevision: opts.expectedRevision } : {}),
     });
-    return result.sessions[0];
+    return result.sessions;
 }
 export async function prepareLaunch(rt, opts) {
     const { productCode, mode, solution, ctx } = opts;
     const path = launchPath(mode, productCode);
-    const send = (scope) => rt.http.send({
+    const known = mode === 'cto' ? rt.launchTrees.peek(launchTreeKey(ctx, solution, productCode)) : undefined;
+    const send = async (scope) => known ? { raw: structuredClone(await known) } : rt.http.send({
         endpoint: `${mode}_launch`,
         method: 'POST',
         path,
@@ -117,52 +118,77 @@ export async function prepareLaunch(rt, opts) {
         throw new Error(`DCSC returned no configuration tree for ${productCode}. The product code may not be configurable in this solution mode.`);
     }
     const configurationId = newConfigurationId(ctx.locale.country);
-    const reduceMode = hardwareModeFamily(mode);
-    let reduced = reduceConfiguration(raw, configurationId, reduceMode, solution.solutionMode);
-    // A preconfigured model comes back with no sections at all — there is
-    // nothing to derive, and posting a section-less body is a guaranteed
-    // HTTP 400 "Failed to read request" that also feeds the breaker's failure
-    // window. Skipping it is not a degraded path; it is the correct one.
-    const sectionCount = (raw.tabs ?? []).reduce((n, t) => n + (t?.subTabs ?? []).reduce((m, st) => m + (st?.sections?.length ?? 0), 0), 0);
+    // A preconfigured model comes back with no sections at all, and posting a section-less body is a guaranteed
+    // HTTP 400 that also feeds the breaker's failure window.
+    const isConfigurable = (raw.tabs ?? []).some(tab => (tab?.subTabs ?? []).some(subTab => (subTab?.sections?.length ?? 0) > 0));
+    const canPostpone = opts.postponeRecalculation === true && mode === 'cto';
     let primed = false;
-    try {
-        if (sectionCount === 0) {
-            logger().debug({ productCode, mode }, 'No configurable sections; skipping priming autoDerive');
-            throw new SkipPriming();
-        }
-        const derived = await autoDerive(rt, reduced, {
-            ctx,
-            solution,
-            mode,
-            validationMode: 'guided',
-        });
+    const reduce = () => reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode);
+    // DCSC names an unnamed rack by itself in a layout, so give it the name the recalculation would return.
+    if (isConfigurable && canPostpone)
+        raw = { ...raw, name: reduce().name, awaitsRecalculation: true };
+    else if (isConfigurable) {
+        const derived = await recalculateLaunch(rt, { raw, configurationId, mode, solution, ctx });
         if (derived) {
             raw = {
                 ...withSoftwareTab(software ? { ...derived, needLaunchSwTab: raw['needLaunchSwTab'], swTabIsAfter: raw['swTabIsAfter'] } : derived),
                 hipoDerivedItems: derived.hipoDerivedItems ?? raw.hipoDerivedItems,
                 hipoServiceCtoServices: derived.hipoServiceCtoServices ?? raw.hipoServiceCtoServices,
             };
-            reduced = reduceConfiguration(raw, configurationId, reduceMode, solution.solutionMode);
             primed = true;
-        }
-    }
-    catch (err) {
-        if (!(err instanceof SkipPriming)) {
-            logger().warn({ productCode, mode, err: errorMessage(err) }, 'Priming autoDerive failed; session is read-only until it succeeds');
         }
     }
     return {
         primed,
-        configurable: sectionCount > 0,
+        configurable: isConfigurable,
         locale: ctx.locale,
         solution,
         mode,
         raw,
         configurationId,
-        reduced,
+        reduced: reduce(),
         workspaceId: opts.workspaceId,
         ...(opts.label !== undefined ? { label: opts.label } : {}),
     };
+}
+/** DCSC's recalculation of a fresh launch; undefined when it fails, which leaves the launch usable as it is. */
+async function recalculateLaunch(rt, launched) {
+    const { raw, configurationId, mode, solution, ctx } = launched;
+    try {
+        const reduced = reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode);
+        return await autoDerive(rt, reduced, { ctx, solution, mode, validationMode: 'guided' });
+    }
+    catch (err) {
+        logger().warn({ productCode: raw.sliceCtoCode, mode, err: errorMessage(err) }, 'Recalculating the launched configuration failed; it stays as launched until a change succeeds');
+        return undefined;
+    }
+}
+/** Finishes the recalculations postponed at launch for the workspace of a handle. The revision does not change. */
+export async function settleConfigurations(rt, handle) {
+    const waiting = [...rt.sessions.getWorkspace(handle)?.configurations.values() ?? []].filter(session => session.raw.awaitsRecalculation);
+    await Promise.all(waiting.map(session => {
+        const running = rt.recalculations.get(session.id) ?? settle(rt, session).finally(() => rt.recalculations.delete(session.id));
+        rt.recalculations.set(session.id, running);
+        return running;
+    }));
+}
+/** Asks DCSC outside the transaction, because an open transaction blocks launches in every other workspace. */
+async function settle(rt, session) {
+    const { awaitsRecalculation: _done, ...launched } = session.raw;
+    const { id, configurationId, mode, solution, locale } = session;
+    const derived = await recalculateLaunch(rt, { raw: launched, configurationId, mode, solution, ctx: rt.newCtx({ locale, solution }) });
+    // A request cut off by shutdown is not DCSC's answer; the next start asks again.
+    if (!derived && rt.isClosing)
+        return;
+    await rt.sessions.transact(id, { history: 'settle' }, (workspace, draft) => {
+        if (!draft?.raw.awaitsRecalculation)
+            return;
+        draft.raw = derived ? { ...derived, quantity: launched.quantity ?? 1,
+            hipoDerivedItems: derived.hipoDerivedItems ?? launched.hipoDerivedItems,
+            hipoServiceCtoServices: derived.hipoServiceCtoServices ?? launched.hipoServiceCtoServices } : launched;
+        draft.primed = derived !== undefined;
+        rebuildDerived(draft, workspace);
+    });
 }
 export async function autoDerive(rt, reduced, opts) {
     const family = hardwareEndpointFamily(opts.mode);
@@ -173,7 +199,7 @@ export async function autoDerive(rt, reduced, opts) {
         opts.workspace.rackArea.some(rack => rack.id === reduced.id) ? opts.workspace : undefined;
     let rackBody;
     if (rackContext) {
-        rackBody = buildRackRecustomizePlan(rackContext, reduced.id).body;
+        rackBody = buildRackRecustomizeBody(rackContext, reduced.id);
         rackBody.configurations = rackBody.configurations
             .map(config => config.id === reduced.id ? reduced : config);
     }
@@ -221,7 +247,7 @@ export async function autoDerive(rt, reduced, opts) {
         return projectAutoDerivedSelections(withDerivedPlacements(updated, metadata), metadata.autoDerivedResults).configuration;
     }
     if (rackContext)
-        return projectAutoDerivedSelections(withDerivedPlacements(parseRackRecustomizeResult(res.raw, reduced.id).configuration, metadata), metadata.autoDerivedResults).configuration;
+        return projectAutoDerivedSelections(withDerivedPlacements(parseRackRecustomizeResult(res.raw, reduced.id), metadata), metadata.autoDerivedResults).configuration;
     const body = res.raw;
     if (body.configurations?.length) {
         const configuration = body.configurations.find(configuration => configuration.id === reduced.id) ??
@@ -300,26 +326,6 @@ export async function setUnconfigured(rt, handle, changes, expectedWorkspaceRevi
     });
     return rt.sessions.get(handle);
 }
-async function prepareRackCustomizationDraft(rt, workspace, session, ctx) {
-    const ready = Array.isArray(workspace.serverState.rackCustomizationReady)
-        ? workspace.serverState.rackCustomizationReady : [];
-    if (ready.includes(session.configurationId))
-        return;
-    const plan = buildRackRecustomizePlan(workspace, session.configurationId);
-    const response = await rt.http.send({ ...plan, body: { kind: 'json', value: plan.body },
-        responseKind: 'json', timeoutClass: 'heavy',
-        ctx: { ...ctx, locale: workspace.locale, solution: workspace.solution } });
-    const parsed = parseRackRecustomizeResult(response.raw, session.configurationId);
-    if (Array.isArray(parsed.responseState.autoDerivedResults)) {
-        workspace.serverState.autoDerivedResults = structuredClone(parsed.responseState.autoDerivedResults);
-    }
-    acceptWorkspaceConfigurations(workspace, mergeDerivedConfigurations([...workspace.configurations.values()].map(value => value.raw), { configurations: [parsed.configuration] }));
-    workspace.serverState.rackCustomizationState = parsed.responseState;
-    if (Array.isArray(parsed.responseState.autoDerivedResults)) {
-        workspace.serverState.autoDerivedResults = structuredClone(parsed.responseState.autoDerivedResults);
-    }
-    workspace.serverState.rackCustomizationReady = [...ready, session.configurationId];
-}
 /** Operates only on a detached transaction draft; never acquires another lock. */
 export async function configureDraft(rt, session, changes, ctx, workspace, switchedFullModeToExpress = false) {
     const previousSelections = new Map(session.index.selected);
@@ -329,10 +335,6 @@ export async function configureDraft(rt, session, changes, ctx, workspace, switc
         const group = linkedGroup(workspace, session.configurationId);
         if (group.linked)
             return configureLinkedDraft(rt, workspace, session, changes, ctx, group);
-    }
-    if (workspace && session.raw.type === 'rack' && usesCtoWire(session.mode) &&
-        workspace.rackArea.some(rack => rack.id === session.configurationId)) {
-        await prepareRackCustomizationDraft(rt, workspace, session, ctx);
     }
     // Client-held fabric fields: keep across autoDerive, but do not post them
     // in the derive body — DCSC rejects unknown/extra topology shapes (400).
@@ -569,6 +571,10 @@ export async function setQuantity(rt, session, quantity, expectedRevision) {
             throw new Error('A configuration handle is required.');
         if (managedStorageComponentIds(workspace.serverState).has(draft.configurationId) && quantity !== 1) {
             throw new Error('Managed storage templates retain quantity one. Add or remove physical storage network placements to change installed quantities.');
+        }
+        if (quantity !== 1 && workspace.rackArea.some(rack => rack.id === draft.configurationId)) {
+            throw new Error('This configuration is a placed rack. Its quantity is the number of identical racks, contents included: ' +
+                'use dcsc_rack_edit with action "quantity", rackId and quantity, which the Summary, Quote and XML export follow.');
         }
         const group = linkedGroup(workspace, draft.configurationId);
         if (group.linked && quantity !== 1) {

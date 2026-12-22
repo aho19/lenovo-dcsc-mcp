@@ -79,7 +79,6 @@ export function inspectWorkspace(rt, request) {
             index: session.index,
             currency: session.locale.currency,
             country: session.locale.country,
-            pricedAt: session.pricedAt,
         }),
         workspace: workspace.id,
         ...projectWorkspaceIntegrity(workspace, continuation),

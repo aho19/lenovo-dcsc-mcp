@@ -4,10 +4,13 @@ import type { ImportResult } from './serviceHelpers.js';
 import type { Runtime } from './runtime.js';
 export declare const HARDWARE_LAUNCH_MODES: readonly ["cto", "lfo", "lfo-as-cto", "lfo-add-options"];
 export declare const LAUNCH_MODES: readonly ["cto", "lfo", "lfo-as-cto", "lfo-add-options", "reference-solution", "software", "services", "unconfigured"];
+/** Keeps the reply inside its size budget and the call inside the request budget. */
+export declare const MAX_LAUNCHES = 8;
 export type LaunchEntryMode = (typeof LAUNCH_MODES)[number];
 export interface LaunchEntryInput {
     mode: LaunchEntryMode;
-    productCode?: string | undefined;
+    /** Hardware modes accept several, opened in one workspace. */
+    productCode?: string | string[] | undefined;
     sid?: string | undefined;
     session?: string | undefined;
     expectedRevision?: number | undefined;
@@ -19,12 +22,16 @@ export interface LaunchEntryInput {
     productDescription?: string | undefined;
     subCategory: string;
 }
-export type LaunchEntryOutcome = {
-    kind: 'configuration';
+export interface LaunchedProduct {
+    productCode: string;
     session: ConfigSession;
-    solutionMode: string;
     availableIn: string[];
     outOfCatalog: boolean;
+}
+export type LaunchEntryOutcome = {
+    kind: 'hardware';
+    solutionMode: string;
+    launched: LaunchedProduct[];
 } | {
     kind: 'unconfigured';
     session: ConfigSession;

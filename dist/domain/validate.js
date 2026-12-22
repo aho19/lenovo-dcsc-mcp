@@ -222,6 +222,8 @@ function walkDiagnostics(value, path, section, configurationId, out, seen) {
         walkDiagnostics(child, `${path}.${key}`, localSection, configurationId, out, seen);
     }
 }
+/** DCSC attaches this to every server the storage wizard does not cover, configured or not. */
+const STORAGE_WIZARD_NOT_APPLICABLE = 'storage.wizard.rule.can.not.execute';
 function toLocalMessage(value, fallback, sourcePath, section, configurationId) {
     if (typeof value === 'string') {
         if (value.trim() === '')
@@ -232,11 +234,13 @@ function toLocalMessage(value, fallback, sourcePath, section, configurationId) {
         return undefined;
     const obj = value;
     const type = String(obj['severity'] ?? obj['type'] ?? obj['errorType'] ?? '').toLowerCase();
-    const severity = type === 'error' || type === 'err' || type.includes('error')
-        ? 'error'
-        : type === 'warn' || type === 'warning' || type.includes('warn')
-            ? 'warning'
-            : fallback;
+    const severity = obj['messageKey'] === STORAGE_WIZARD_NOT_APPLICABLE
+        ? 'info'
+        : type === 'error' || type === 'err' || type.includes('error')
+            ? 'error'
+            : type === 'warn' || type === 'warning' || type.includes('warn')
+                ? 'warning'
+                : fallback;
     const message = nonBlankString(obj['text']) ?? nonBlankString(obj['message']) ?? nonBlankString(obj['description']) ?? nonBlankString(obj['messageKey']);
     if (!message)
         return undefined;

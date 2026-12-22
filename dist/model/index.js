@@ -283,8 +283,14 @@ export function searchFeatures(index, opts) {
     else if (opts.filter === 'selectable')
         pool = pool.filter((f) => f.max > 0);
     if (tokens.length === 0) {
-        return { items: pool.slice(offset, offset + limit), total: pool.length, offset, limit };
+        const listed = mergeSections(pool);
+        return { items: listed.slice(offset, offset + limit), matchedAllTerms: true, total: listed.length, offset, limit };
     }
+    const hasAllTerms = (f) => tokens.every((token) => f.haystack.includes(token));
+    const complete = pool.filter(hasAllTerms);
+    const matchedAllTerms = complete.length > 0;
+    if (matchedAllTerms)
+        pool = complete;
     const scored = [];
     for (const f of pool) {
         let score = 0;
@@ -302,11 +308,27 @@ export function searchFeatures(index, opts) {
         scored.push({ f, score });
     }
     scored.sort((a, b) => b.score - a.score || a.f.code.localeCompare(b.f.code));
+    const listed = mergeSections(scored.map((s) => s.f));
     return {
-        items: scored.slice(offset, offset + limit).map((s) => s.f),
-        total: scored.length,
+        items: listed.slice(offset, offset + limit),
+        matchedAllTerms,
+        total: listed.length,
         offset,
         limit,
     };
+}
+/** A drive recurs in every controller and array section; selected rows stay separate because each is its own selection. */
+function mergeSections(features) {
+    const rows = new Map();
+    for (const f of features) {
+        const terms = [f.code, f.tab, f.description, f.unitPrice, f.max, f.selectedQty > 0 ? f.section : ''];
+        const key = JSON.stringify(terms);
+        const row = rows.get(key);
+        if (row)
+            (row.otherSections ??= []).push(f.section);
+        else
+            rows.set(key, { ...f });
+    }
+    return [...rows.values()];
 }
 //# sourceMappingURL=index.js.map

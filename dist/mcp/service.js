@@ -3,7 +3,7 @@ import { modesContaining, launch, configure, loadUnconfigured, setUnconfigured, 
 import { inspectAutoFix, autoFix, validate, validationJobs, diffSessions } from '../app/validation.js';
 import { inspectStorageWizard, setStorageWizard, inspectPciWizard, setPciWizard, inspectWorkspacePowerControls, setPowerControls, placeStorageNetwork, openStorageController, openStorageSwitch, assignStorageNetwork, addStorageNetwork, editStorageNetwork, reconfigureStorageNetwork, setNetworkPreferences } from '../app/storage.js';
 import { assertTrustedWorkspace, proposeReconciliation, reconciliationProposal, acceptReconciliation } from '../app/reconciliation.js';
-import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
+import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, placeManyInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, setRackQuantity, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
 import { runAutoConnect, inspectManualCabling, inspectManualCableChoices, createNativeManualCabling, inspectNativeManualCabling, editManualCabling, inspectCabling, applyCablingChanges, applyTopology } from '../app/cabling.js';
 import { Runtime } from '../app/runtime.js';
 /** Facade over the app modules; tools and tests call these until they call the modules directly. */
@@ -149,8 +149,14 @@ export class DcscService extends Runtime {
     placeInRack(...args) {
         return placeInRack(this, ...args);
     }
+    placeManyInRack(...args) {
+        return placeManyInRack(this, ...args);
+    }
     editLayout(...args) {
         return editLayout(this, ...args);
+    }
+    setRackQuantity(...args) {
+        return setRackQuantity(this, ...args);
     }
     placeOnFloor(...args) {
         return placeOnFloor(this, ...args);

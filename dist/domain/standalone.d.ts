@@ -3,7 +3,6 @@ import { type Obj } from '../util/coerce.js';
 import { type ExportZipPath } from './endpoints.js';
 export type PartLookupType = 'SOFTWARE' | 'SERVICE' | 'HARDWARE';
 export type PartLookupMode = 'CTO' | 'LFO';
-export type PartNextAction = 'launch_configuration' | 'browse_software_catalog' | 'select_on_product_services' | 'inspect_hardware_catalog';
 export interface FindPartsInput {
     keyword: string;
     types?: readonly PartLookupType[] | undefined;
@@ -13,7 +12,6 @@ export interface PartLookupHit {
     code: string;
     description: string;
     type: string;
-    nextAction: PartNextAction;
     /** Complete object returned by /findpart. */
     raw: Obj;
 }

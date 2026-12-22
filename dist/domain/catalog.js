@@ -75,7 +75,7 @@ export function searchCatalogPage(catalog, opts) {
     const { offset, limit } = pagination(opts.offset, opts.limit, 20);
     const needle = opts.query.trim().toLowerCase();
     const tokens = needle.split(/\s+/).filter(Boolean);
-    const scored = [];
+    let scored = [];
     for (const entry of catalog.entries) {
         if (!opts.includeWithdrawn && entry.withdrawn)
             continue;
@@ -84,6 +84,7 @@ export function searchCatalogPage(catalog, opts) {
         if (opts.hardwareType && entry.hardwareType !== opts.hardwareType)
             continue;
         let score = 0;
+        let complete = entry.code.toLowerCase().includes(needle);
         if (entry.code.toLowerCase() === needle)
             score += 1000;
         else if (entry.code.toLowerCase().includes(needle))
@@ -97,13 +98,17 @@ export function searchCatalogPage(catalog, opts) {
             if (matched === 0 && score === 0)
                 continue;
             score += (matched / tokens.length) * 100;
+            complete ||= matched === tokens.length;
             // Prefer a contiguous phrase match over scattered tokens.
             if (entry.haystack.includes(needle))
                 score += 50;
         }
         if (score > 0)
-            scored.push({ entry, score });
+            scored.push({ entry, score, complete });
     }
+    // Partial matches only help when nothing matches the whole query.
+    if (scored.some((match) => match.complete))
+        scored = scored.filter((match) => match.complete);
     scored.sort((a, b) => b.score - a.score || a.entry.code.localeCompare(b.entry.code));
     return {
         items: scored.slice(offset, offset + limit).map((s) => s.entry),

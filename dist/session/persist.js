@@ -556,7 +556,7 @@ function removeFileIfPresent(path) {
     }
 }
 /** Writes a temporary file and renames it over the target; durable also syncs the file first. */
-function writeFileAtomic(path, data, { durable = true } = {}) {
+export function writeFileAtomic(path, data, { durable = true } = {}) {
     const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
     let fd;
     try {

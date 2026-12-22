@@ -2,6 +2,8 @@ import { getHardwareRuleInRack } from '../domain/rackPositionRule.js';
 import { fetchRackCabinets } from '../domain/rack.js';
 import { z } from 'zod';
 import { configurationListPrice } from '../domain/pricing.js';
+import { MAX_RACK_QUANTITY, rackQuantities } from '../domain/rackQuantity.js';
+import { physicalIds } from '../domain/workspaceReferences.js';
 import { projectCatalogPage } from '../model/catalogPage.js';
 import { projectSummary } from '../model/project.js';
 import { requireWorkspaceOf } from '../app/workspaceView.js';
@@ -9,6 +11,22 @@ import { requireSession, writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+const LAYOUT_PREVIEW_ROWS = 3;
+/** One rack group: the rack, what it holds, and the list price of one and of all copies. */
+function rackQuantityResult(workspace, rackId, quantity) {
+    const rack = workspace.rackArea.find(candidate => candidate.id === rackId);
+    const ids = physicalIds(rack);
+    const members = [...workspace.configurations.values()].filter(session => ids.has(session.configurationId));
+    const prices = members.map(session => configurationListPrice(session.raw));
+    const priceAvailable = prices.every(price => price !== null);
+    const unitPrice = Math.round(prices.reduce((sum, price) => sum + (price ?? 0), 0) * 100) / 100;
+    return {
+        rackId, code: rack.code, quantity, configurationsPerRack: members.length,
+        rackUnitListPrice: priceAvailable ? unitPrice : null,
+        rackGroupListPrice: priceAvailable ? Math.round(unitPrice * quantity * 100) / 100 : null,
+        currency: workspace.locale.currency,
+    };
+}
 /**
  * Presents a rack layout the way an architect reads one.
  *
@@ -17,19 +35,10 @@ import { PAGE_BYTE_BUDGET } from '../config/constants.js';
  */
 export function projectLayout(layout, workspace) {
     const unstable = layout.racks.filter((r) => r.stableStatus && r.stableStatus !== 'PASSED');
-    const page = (path) => ({
-        tool: 'dcsc_workspace_get',
-        arguments: {
-            session: workspace.id,
-            view: 'layout',
-            expectedRevision: workspace.revision,
-            path,
-            offset: 0,
-            limit: 20,
-        },
-    });
+    const quantities = rackQuantities(workspace);
     const rackRows = layout.racks.map((r) => ({
         rackId: r.id,
+        ...((quantities.get(r.id) ?? 1) > 1 ? { quantity: quantities.get(r.id) } : {}),
         code: r.code,
         description: r.description,
         sizeU: r.sizeU,
@@ -41,16 +50,8 @@ export function projectLayout(layout, workspace) {
     }));
     const full = {
         racks: rackRows,
-        rackCount: layout.racks.length,
-        unplaced: layout.unplaced,
-        unplacedCount: layout.unplaced.length,
-        errors: layout.errors,
-        errorCount: layout.errors.length,
-        pages: {
-            racks: { total: layout.racks.length, inspect: page(['rawRackArea']) },
-            unplaced: { total: layout.unplaced.length, inspect: page(['rawNonRackArea']) },
-            errors: { total: layout.errors.length, inspect: page(['layoutErrors']) },
-        },
+        ...(layout.unplaced.length > 0 ? { unplaced: layout.unplaced } : {}),
+        ...(layout.errors.length > 0 ? { errors: layout.errors } : {}),
         ...(layout.unplaced.length > 0
             ? {
                 warning: `DCSC could not place ${layout.unplaced.length} item(s) in a rack. ` +
@@ -72,63 +73,30 @@ export function projectLayout(layout, workspace) {
         : value.length <= 160
             ? { value, truncated: false }
             : { value: value.slice(0, 160), truncated: true };
-    const compactRacks = layout.racks.slice(0, 3).map((rack, index) => {
-        const detail = page(['rawRackArea', String(index)]);
-        const row = {
-            sizeU: rack.sizeU, usedU: rack.usedU, freeU: rack.freeU,
-            totalWeightKg: rack.totalWeightKg, stability: rack.stableStatus,
-            itemCount: rack.items.length, errorCount: rack.errors.length, detail,
-        };
-        for (const [field, value] of [['rackId', rack.id], ['code', rack.code], ['description', rack.description]]) {
-            const clipped = clip(value);
-            if (clipped.value !== undefined)
-                row[field] = clipped.value;
-            if (clipped.truncated)
-                row[`${field}Truncated`] = true;
-        }
-        return row;
-    });
-    const compactUnplaced = layout.unplaced.slice(0, 3).map((item, index) => {
-        const detail = page(['rawNonRackArea', String(index)]);
-        const row = { detail };
-        for (const [field, value] of [['id', item.id], ['code', item.code], ['description', item.description]]) {
-            const clipped = clip(value);
-            if (clipped.value !== undefined)
-                row[field] = clipped.value;
-            if (clipped.truncated)
-                row[`${field}Truncated`] = true;
-        }
-        return row;
-    });
-    const compactErrors = layout.errors.slice(0, 3).map((error, index) => {
-        const detail = page(['layoutErrors', String(index)]);
-        const row = { detail };
-        for (const [field, value] of [['code', error.code], ['message', error.message]]) {
-            const clipped = clip(value);
-            if (clipped.value !== undefined)
-                row[field] = clipped.value;
-            if (clipped.truncated)
-                row[`${field}Truncated`] = true;
-        }
-        return row;
-    });
+    const preview = (row, fields) => {
+        const clipped = Object.fromEntries(fields.map(field => [field, clip(row[field])]));
+        return { ...Object.fromEntries(Object.entries(clipped).filter(([, text]) => text.value !== undefined).map(([field, text]) => [field, text.value])),
+            ...Object.fromEntries(Object.entries(clipped).filter(([, text]) => text.truncated).map(([field]) => [`${field}Truncated`, true])) };
+    };
     const compact = {
-        racks: compactRacks,
+        racks: rackRows.slice(0, LAYOUT_PREVIEW_ROWS).map(({ items, ...rack }) => ({
+            ...rack, ...preview(rack, ['rackId', 'code', 'description']), itemCount: items.length
+        })),
         rackCount: layout.racks.length,
-        racksReturned: compactRacks.length,
-        unplaced: compactUnplaced,
+        unplaced: layout.unplaced.slice(0, LAYOUT_PREVIEW_ROWS).map(item => preview(item, ['id', 'code', 'description'])),
         unplacedCount: layout.unplaced.length,
-        unplacedReturned: compactUnplaced.length,
-        errors: compactErrors,
+        errors: layout.errors.slice(0, LAYOUT_PREVIEW_ROWS).map(error => preview(error, ['code', 'message'])),
         errorCount: layout.errors.length,
-        errorsReturned: compactErrors.length,
-        pages: full['pages'],
-        compacted: true,
         ...(layout.unplaced.length > 0
-            ? { warning: `DCSC could not place ${layout.unplaced.length} item(s) in a rack. Follow pages.unplaced for the complete accepted state.` }
+            ? {
+                warning: `DCSC could not place ${layout.unplaced.length} item(s) in a rack. ` +
+                    'They remain outside the rack area — see errors for the rule that blocked them.',
+            }
             : {}),
+        compacted: true,
+        inspect: { tool: 'dcsc_workspace_get', arguments: { session: workspace.id, view: 'layout', expectedRevision: workspace.revision } },
         ...(unstable.length > 0
-            ? { stabilityWarning: `Centre-of-gravity check returned ${unstable.length} non-passing rack verdict(s). Follow pages.racks for complete details.` }
+            ? { stabilityWarning: `Centre-of-gravity check returned ${unstable.length} non-passing rack verdict(s).` }
             : {}),
     };
     if (jsonBytes(compact) > PAGE_BYTE_BUDGET) {
@@ -169,12 +137,11 @@ function projectPduListing(service, session, result) {
     });
     const bucket = (pred, limit) => {
         const all = catalog.options.filter((o) => pred(o.section.toUpperCase()));
-        return { total: all.length, truncated: all.length > limit, options: all.slice(0, limit).map(project) };
+        return { total: all.length, options: all.slice(0, limit).map(project) };
     };
     return {
         session,
         revision: requireWorkspaceOf(service, session).revision,
-        rackId: result.rackId,
         rackSession: result.rackSessionId,
         pduOptions: bucket((s) => s === 'PDU', 14),
         lineCordOptions: bucket((s) => s === 'LINECORD', 18),
@@ -184,9 +151,13 @@ function projectPduListing(service, session, result) {
         totalCombinedSlots: catalog.totalCombinedSlots,
         selected: result.selected,
         totalPrice: result.totalPrice,
-        priceType: 'LIST',
         note: 'A PDU needs a LINECORD to reach facility power; jumper cords only connect equipment to the PDU.',
     };
+}
+function quantityWarning(service, placed) {
+    const multiples = placed.map(entry => entry.configuration).filter(id => (service.sessions.get(id)?.raw.quantity ?? 1) > 1);
+    return multiples.length === 0 ? {} : { quantityWarning: `${multiples.join(', ')} have quantity above 1, but placement added ONE item each to the rack. ` +
+            'Use action clone with a count and place each copy to model the real cabinet.' };
 }
 export function registerRackLayoutTools(server, service) {
     server.registerTool('dcsc_rack_get', {
@@ -218,50 +189,52 @@ export function registerRackLayoutTools(server, service) {
             throw new Error('solutionMode conflicts with the selected configuration.');
         const hardwareType = args.hardwareType ?? 'rack';
         const racks = await fetchRackCabinets(service.http, { ...ctx, solution }, masterCode, hardwareType);
-        const result = projectCatalogPage({
+        return projectCatalogPage({
             tool: 'dcsc_rack_get', collection: 'racks', context: ctx.locale,
             arguments: { session: args.session, productCode: args.productCode, solutionMode: solution.solutionMode, hardwareType },
             offset: args.offset, limit: args.limit, path: args.path,
             expectedCatalogFingerprint: args.expectedCatalogFingerprint, items: racks.map(rack => ({ ...rack })),
-            base: { solutionMode: solution.solutionMode, hardwareType, total: racks.length, compatibleWith: masterCode ?? null,
-                offset: args.offset },
+            base: { solutionMode: solution.solutionMode, hardwareType, total: racks.length,
+                ...(masterCode !== undefined ? { compatibleWith: masterCode } : {}) },
         });
-        return args.path !== undefined ? result : { ...result, returned: result.page.returned };
     }, 'dcsc_rack_get failed'));
     server.registerTool('dcsc_rack_add', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         title: 'Add a rack',
-        description: 'Adds a rack cabinet (rackCode from dcsc_rack_get) to a workspace, optionally moving a non-rack configuration into it (Add Container), and returns the DCSC-validated layout.',
+        description: 'Adds a rack cabinet (rackCode from dcsc_rack_get), optionally with contents (Add Container).',
         inputSchema: {
             session: z.string().describe('Workspace or configuration handle.'),
-            rackCode: z.string().describe('Rack product code, e.g. "7D6DCTO1WW".'),
-            configuration: z.string().optional().describe('Non-rack configuration to move into the new rack.'),
+            rackCode: z.string().describe('E.g. "7D6DCTO1WW".'),
+            contents: z.array(z.object({ configuration: z.string(), uPosition: z.number().int().min(1).max(60).optional() })).optional(),
             expectedRevision: workspaceRevision,
         },
     }, async (args) => guard(async () => {
         const workspaceId = requireWorkspaceOf(service, args.session).id;
-        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision, args.configuration);
+        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision, args.contents?.map(entry => ({ sessionId: entry.configuration, position: entry.uPosition })));
         const workspace = service.sessions.getWorkspace(workspaceId);
-        return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace) };
+        return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace), ...quantityWarning(service, args.contents ?? []) };
     }, 'dcsc_rack_add failed'));
     server.registerTool('dcsc_rack_edit', {
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
         title: 'Edit rack contents',
-        description: 'Places, moves, unplaces, detaches or removes items, arranges rack contents, locks or unlocks an item or empty U, clones a configuration, copies a racked item, adds catalog hardware to a rack, or changes a rack model. Layout actions return the validated layout.',
+        description: 'Rack layout edits; quantity copies a whole rack.',
         inputSchema: {
             session: z.string().describe('Workspace handle, or a configuration handle in it.'),
-            action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel']),
-            configuration: z.string().optional().describe('Configuration or physical item to act on.'),
-            rackId: z.string().optional().describe('place, move: destination rack. lock: rack of an empty U. addHardware, changeModel: the rack.'),
-            productCode: z.string().optional().describe('addHardware: CTO product code from dcsc_search.'),
+            action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel', 'quantity']),
+            configuration: z.string().optional().describe('Item to act on.'),
+            placements: z.array(z.object({ configuration: z.string(), rackId: z.string(), uPosition: z.number().int().min(1).max(60).optional() })).optional()
+                .describe('place, move: many at once.'),
+            rackId: z.string().optional().describe('Target rack (place, move, lock empty U, addHardware, changeModel, quantity).'),
+            quantity: z.number().int().min(1).max(MAX_RACK_QUANTITY).optional().describe('Total racks.'),
+            productCode: z.string().optional().describe('addHardware: CTO code.'),
             rackCode: z.string().optional().describe('changeModel: new rack product code.'),
-            uPosition: z.number().int().min(1).max(60).optional().describe('place, move: starting U (omit to let DCSC choose). lock: the empty U.'),
-            chassisId: z.string().optional().describe('place: placed chassis to copy a non-rack node into.'),
+            uPosition: z.number().int().min(1).max(60).optional().describe('place, move: start U (omit: DCSC chooses). lock: empty U.'),
+            chassisId: z.string().optional().describe('place: chassis to copy a loose node into.'),
             itemId: z.string().optional().describe('lock, unlock: physical item id.'),
-            contents: z.enum(['unplace', 'delete']).optional().default('unplace').describe('remove: what happens to products inside a removed rack or chassis.'),
+            contents: z.enum(['unplace', 'delete']).optional().default('unplace').describe('remove: fate of contents.'),
             count: z.number().int().min(1).max(32).optional().default(1).describe('clone: additional copies.'),
-            placement: z.enum(['none', 'same-rack']).optional().describe('clone: same-rack performs the website Clone Multiple.'),
-            labelPrefix: z.string().optional().describe('clone: name prefix for the copies.'),
+            placement: z.enum(['none', 'same-rack']).optional().describe('clone: same-rack = Clone Multiple.'),
+            labelPrefix: z.string().optional().describe('clone: copy name prefix.'),
             expectedRevision: workspaceRevision,
         },
     }, async (args) => guard(async () => {
@@ -275,6 +248,20 @@ export function registerRackLayoutTools(server, service) {
         const layoutResult = (layout, extra = {}) => ({
             ...writeHeader(service, args.session), ...projectLayout(layout, service.sessions.getWorkspace(workspace.id)), ...extra
         });
+        if ((args.action === 'place' || args.action === 'move') && args.placements) {
+            if (args.configuration !== undefined || args.rackId !== undefined || args.uPosition !== undefined || args.chassisId !== undefined) {
+                throw new Error('Pass either placements or configuration/rackId/uPosition, not both. Chassis node copies take one node per call.');
+            }
+            const layout = await service.placeManyInRack(workspace.id, {
+                placements: args.placements.map(entry => ({ rackId: entry.rackId, sessionId: entry.configuration,
+                    ...(entry.uPosition !== undefined ? { position: entry.uPosition } : {}) })),
+                expectedRevision: args.expectedRevision, ctx
+            });
+            return layoutResult(layout, { placed: args.placements.length,
+                ...(args.action === 'place' ? quantityWarning(service, args.placements) : {}) });
+        }
+        if (args.placements)
+            throw new Error('placements applies to actions place and move only.');
         switch (args.action) {
             case 'place': {
                 const configuration = need(args.configuration, 'configuration');
@@ -295,6 +282,13 @@ export function registerRackLayoutTools(server, service) {
                     sessionId: need(args.configuration, 'configuration'), position: args.uPosition,
                     expectedRevision: args.expectedRevision, ctx });
                 return layoutResult(layout);
+            }
+            case 'quantity': {
+                if (args.quantity === undefined)
+                    throw new Error('quantity is required for action quantity.');
+                const rackId = need(args.rackId, 'rackId');
+                const result = await service.setRackQuantity(workspace.id, { rackId, quantity: args.quantity, expectedRevision: args.expectedRevision });
+                return { ...writeHeader(service, args.session), ...rackQuantityResult(result.workspace, rackId, result.quantity) };
             }
             case 'addHardware':
                 return layoutResult(await service.addHardware(workspace.id, { rackId: need(args.rackId, 'rackId'),
@@ -347,7 +341,7 @@ export function registerRackLayoutTools(server, service) {
                 });
                 return { ...writeHeader(service, args.session),
                     copy: projectSummary({ sessionId: copy.id, revision: service.sessions.getWorkspace(copy.workspaceId).revision, raw: copy.raw, index: copy.index,
-                        currency: copy.locale.currency, country: copy.locale.country, pricedAt: copy.pricedAt }),
+                        currency: copy.locale.currency, country: copy.locale.country }),
                     configurationId: copy.configurationId, name: copy.raw.name,
                     nestedConfigurationsCreated: nestedCopies.length,
                     source: { session: source.id, configurationId: source.configurationId }, placement };
@@ -404,9 +398,11 @@ export function registerRackLayoutTools(server, service) {
             ...(args.cordCode !== undefined ? { cordCode: args.cordCode } : {}),
             quantity: args.quantity, expectedRevision: args.expectedRevision, ctx: service.newCtx(),
         });
-        return { ...writeHeader(service, args.session), rackId: result.rackId, rackSession: result.rackSessionId,
-            powerSelection: result.selection, selected: result.selected, totalPrice: result.totalPrice, priceType: 'LIST',
-            powerReadiness: result.powerReadiness };
+        const { complete, hasPdu, hasLineCord, warning, availableLineCords } = result.powerReadiness ?? {};
+        return { ...writeHeader(service, args.session), rackSession: result.rackSessionId,
+            selected: result.selected, totalPrice: result.totalPrice,
+            powerReadiness: { complete, hasPdu, hasLineCord, ...(warning !== undefined ? { warning } : {}),
+                ...(complete === false ? { availableLineCords } : {}) } };
     }, 'dcsc_pdu_set failed'));
     server.registerTool('dcsc_rack_position_rule', {
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },

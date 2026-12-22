@@ -31,3 +31,7 @@ export declare function workspaceDirectory(config: Config, id: string): string;
 /** The document of one workspace; its large values live next to it under blobs/. */
 export declare function workspaceFile(config: Config, id: string): string;
 export declare function workspaceBlobsDirectory(config: Config, id: string): string;
+/** Writes a temporary file and renames it over the target; durable also syncs the file first. */
+export declare function writeFileAtomic(path: string, data: string | Buffer, { durable }?: {
+    durable?: boolean;
+}): void;

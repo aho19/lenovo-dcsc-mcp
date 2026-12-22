@@ -50,8 +50,14 @@ export interface FeatureSearchOptions {
     limit?: number | undefined;
     offset?: number | undefined;
 }
+/** An option as listed: one row per part, with the further sections that offer it on the same terms. */
+export type ListedFeature = IndexedFeature & {
+    otherSections?: string[];
+};
 export interface FeatureSearchResult {
-    items: IndexedFeature[];
+    items: ListedFeature[];
+    /** False when a query had no match containing all of its terms, so items are partial matches or empty. */
+    matchedAllTerms: boolean;
     total: number;
     offset: number;
     limit: number;

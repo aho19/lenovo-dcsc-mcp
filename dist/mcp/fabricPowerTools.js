@@ -10,22 +10,13 @@ export function projectAutoConnectToolResult(workspace, result) {
         .filter(key => typeof result.settings[key] === 'boolean')
         .map(key => [key, result.settings[key]]));
     const messageCount = result.messages.reduce((sum, group) => sum + group.messages.length, 0);
-    const { networks: _networks, ...diagnostics } = cablingDiagnostics([...workspace.configurations.values()].map(session => session.raw), workspace.serverState);
+    const { networks, unclassifiedConnections, connectionGraphStale, p2pDisabled } = cablingDiagnostics([...workspace.configurations.values()].map(session => session.raw), workspace.serverState);
+    const networksWithoutConnections = networks.filter(network => network.requested && network.connectionCount === 0)
+        .map(network => ({ name: network.name, status: network.status }));
     const page = (path) => ({
         tool: 'dcsc_workspace_get',
-        arguments: {
-            session: workspace.id,
-            expectedRevision: workspace.revision,
-            path,
-            offset: 0,
-            limit: 20,
-        },
+        arguments: { session: workspace.id, expectedRevision: workspace.revision, path, offset: 0, limit: 20 },
     });
-    const pages = {
-        diagnostics: { inspect: page(['cablingDiagnostics']) },
-        rawConnections: { total: result.rawConnections.length, inspect: page(['rawConnections']) },
-        messages: { total: result.messages.length, messageCount, inspect: page(['autoConnectMessages']) },
-    };
     const connections = result.connections.map(connection => ({
         id: connection.id,
         fromId: connection.fromId,
@@ -35,22 +26,18 @@ export function projectAutoConnectToolResult(workspace, result) {
         cableCode: connection.cableCode,
         description: connection.description,
     }));
-    const note = result.connections.length === 0
-        ? 'DCSC returned no connections. Inspect pages.diagnostics and Lenovo messages before changing hardware.'
-        : undefined;
     const full = {
         session: workspace.id,
         revision: workspace.revision,
         settings,
         connectionCount: result.connections.length,
-        diagnostics,
-        connections,
-        messageGroupCount: result.messages.length,
-        messageCount,
-        messages: result.messages,
-        pages,
-        ...(note ? { note } : {}),
-        next: 'Inspect pages.diagnostics for missing networks; dcsc_cabling_get lists the connections that dcsc_cabling_set can edit.',
+        ...(connections.length > 0 ? { connections } : {}),
+        ...(networksWithoutConnections.length > 0 ? { networksWithoutConnections,
+            note: 'Check P2P settings, network assignments, compatible ports and placement for these networks; DCSC may also be unable to cable them.' } : {}),
+        ...(unclassifiedConnections > 0 ? { unclassifiedConnections } : {}),
+        ...(connectionGraphStale ? { connectionGraphStale } : {}),
+        ...(p2pDisabled ? { p2pDisabled } : {}),
+        ...(messageCount > 0 ? { messageCount, messages: result.messages } : {}),
     };
     if (jsonBytes(full) <= PAGE_BYTE_BUDGET)
         return full;
@@ -87,8 +74,10 @@ export function projectAutoConnectToolResult(workspace, result) {
         connections: compactConnections,
         connectionsReturned: compactConnections.length,
         messages: compactMessages,
+        messageGroupCount: result.messages.length,
         messageGroupsReturned: compactMessages.length,
         compacted: true,
+        pages: { rawConnections: { inspect: page(['rawConnections']) }, messages: { inspect: page(['autoConnectMessages']) } },
     };
     while (jsonBytes(compact) > PAGE_BYTE_BUDGET && compactConnections.length > 0) {
         compactConnections.pop();

@@ -36,7 +36,6 @@ export async function findParts(http, ctx, input) {
                     code,
                     description: nonBlankString(raw['description']) ?? '',
                     type,
-                    nextAction: nextAction(type),
                     raw,
                 },
             ];
@@ -584,15 +583,6 @@ function buildServiceSections(selections, changedCode) {
         });
     }
     return [...sections.values()];
-}
-function nextAction(type) {
-    if (type === 'SOFTWARE')
-        return 'browse_software_catalog';
-    if (type === 'SERVICE')
-        return 'select_on_product_services';
-    if (type === 'CTO' || type === 'LFO')
-        return 'launch_configuration';
-    return 'inspect_hardware_catalog';
 }
 function uniqueByCode(items, code, kind) {
     const matches = items.filter((item) => item.code === code);

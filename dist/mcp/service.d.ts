@@ -3,7 +3,7 @@ import { modesContaining, launch, configure, loadUnconfigured, setUnconfigured, 
 import { inspectAutoFix, autoFix, validate, validationJobs, diffSessions } from '../app/validation.js';
 import { inspectStorageWizard, setStorageWizard, inspectPciWizard, setPciWizard, inspectWorkspacePowerControls, setPowerControls, placeStorageNetwork, openStorageController, openStorageSwitch, assignStorageNetwork, addStorageNetwork, editStorageNetwork, reconfigureStorageNetwork, setNetworkPreferences } from '../app/storage.js';
 import { assertTrustedWorkspace, proposeReconciliation, reconciliationProposal, acceptReconciliation } from '../app/reconciliation.js';
-import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
+import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, placeManyInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, setRackQuantity, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
 import { runAutoConnect, inspectManualCabling, inspectManualCableChoices, createNativeManualCabling, inspectNativeManualCabling, editManualCabling, inspectCabling, applyCablingChanges, applyTopology } from '../app/cabling.js';
 import { Runtime } from '../app/runtime.js';
 type AppArgs<F> = F extends (rt: Runtime, ...args: infer A) => unknown ? A : never;
@@ -56,7 +56,9 @@ export declare class DcscService extends Runtime {
     addHardware(...args: AppArgs<typeof addHardware>): ReturnType<typeof addHardware>;
     changeRackModel(...args: AppArgs<typeof changeRackModel>): ReturnType<typeof changeRackModel>;
     placeInRack(...args: AppArgs<typeof placeInRack>): ReturnType<typeof placeInRack>;
+    placeManyInRack(...args: AppArgs<typeof placeManyInRack>): ReturnType<typeof placeManyInRack>;
     editLayout(...args: AppArgs<typeof editLayout>): ReturnType<typeof editLayout>;
+    setRackQuantity(...args: AppArgs<typeof setRackQuantity>): ReturnType<typeof setRackQuantity>;
     placeOnFloor(...args: AppArgs<typeof placeOnFloor>): ReturnType<typeof placeOnFloor>;
     setFloorPreferences(...args: AppArgs<typeof setFloorPreferences>): ReturnType<typeof setFloorPreferences>;
     setLayoutControls(...args: AppArgs<typeof setLayoutControls>): ReturnType<typeof setLayoutControls>;

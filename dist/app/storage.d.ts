@@ -1,5 +1,5 @@
 import { type StorageWizardChange } from '../domain/storageWizard.js';
-import { type PciWizardChange } from '../domain/pciWizard.js';
+import { type PciWizardEdit } from '../domain/pciWizard.js';
 import { type StorageNetworkChanges } from '../domain/storagePreferences.js';
 import { type PowerControlChanges } from '../domain/powerControls.js';
 import { type WorkspaceNetworkSelection } from '../domain/networkPreferences.js';
@@ -41,7 +41,7 @@ export declare function inspectPciWizard(rt: Runtime, handle: string, expectedWo
     affectedConfigurationIds: string[];
     options: import("../util/coerce.js").Obj[];
 };
-export declare function setPciWizard(rt: Runtime, handle: string, change: PciWizardChange, expectedWorkspaceRevision: number, ctx: RequestCtx): Promise<{
+export declare function setPciWizard(rt: Runtime, handle: string, edit: PciWizardEdit, expectedWorkspaceRevision: number, ctx: RequestCtx): Promise<{
     session: string;
     workspace: string;
     workspaceRevision: number;
@@ -52,6 +52,7 @@ export declare function setPciWizard(rt: Runtime, handle: string, change: PciWiz
 }>;
 export declare function inspectWorkspacePowerControls(rt: Runtime, handle: string, expectedWorkspaceRevision?: number): {
     available: boolean;
+    reportAvailable: boolean;
     current: {
         voltage: string | null;
         loadFactor: number | null;
@@ -80,6 +81,7 @@ export declare function inspectWorkspacePowerControls(rt: Runtime, handle: strin
 /** Mirrors the Engineering Power Report dialog's calculate + Save, in one durable transaction. */
 export declare function setPowerControls(rt: Runtime, handle: string, changes: PowerControlChanges, expectedWorkspaceRevision: number, ctx: RequestCtx): Promise<{
     available: boolean;
+    reportAvailable: boolean;
     current: {
         voltage: string | null;
         loadFactor: number | null;

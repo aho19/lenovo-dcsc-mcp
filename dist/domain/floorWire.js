@@ -1,4 +1,5 @@
 import { projectLockedSpaceToSpa } from './rackLocks.js';
+import { cloneFloorCell, cloneRackMapping, readRackClones } from './rackQuantity.js';
 /** The website exports both grid cells and their flattened report representation. */
 export function buildFloorState(workspace) {
     const saved = (workspace.serverState.floorInformation ?? {});
@@ -51,6 +52,25 @@ export function buildFloorState(workspace) {
             items, row, col, coordinate: `${String.fromCharCode(65 + row)}${col + 1}`,
         });
     }
+    // Rack quantity clones take the next free rack tiles, row by row, as the website places them.
+    const racksById = new Map(workspace.rackArea.map(rack => [String(rack.id), rack]));
+    const sourceCells = new Map([...cells.values()].filter(cell => cell.type === 'rack').map(cell => [String(cell.id), cell]));
+    let slot = 0;
+    for (const clone of readRackClones(workspace)) {
+        let row = 0;
+        let col = 0;
+        for (;; slot++) {
+            row = Math.floor(slot / columns) * 2;
+            col = slot % columns;
+            const occupant = cells.get(`${row}:${col}`);
+            if (!occupant || occupant.type === 'empty')
+                break;
+        }
+        if (row > 24)
+            throw new Error(`The floor grid has no free rack tile (rows A to Y) for another copy of rack ${clone.sourceId}. Lower the rack quantity or widen the floor with dcsc_floor_set preferences.`);
+        cells.set(`${row}:${col}`, { ...cloneFloorCell(sourceCells.get(clone.sourceId), clone, racksById.get(clone.sourceId)),
+            row, col, coordinate: `${String.fromCharCode(65 + row)}${col + 1}` });
+    }
     const rows = Math.max(2, Number(settings.rowCount) || 0, ...[...cells.values()].map((cell) => Number(cell.row) + (cell.type === 'rack' ? 2 : 1)));
     for (let row = 0; row < rows; row++) {
         for (let col = 0; col < columns; col++) {
@@ -73,7 +93,7 @@ export function buildFloorState(workspace) {
                 growthRatioHorizontal: 1, growthRatioVertical: 1, rackDist: 0.01, vertDist: 0.5,
                 coldDist: 3, hotDist: 2, slackDist: 0, useTrayCabling: false,
             },
-            cloneRackMapping: saved.cloneRackMapping ?? {},
+            cloneRackMapping: cloneRackMapping(workspace),
         },
         items: grid.map((cell) => ({
             row: cell.row, col: cell.col, aisle: cell.aisle ?? '',

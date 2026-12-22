@@ -1,16 +1,9 @@
 import type { DcscHttpClient, RequestCtx } from '../http/request.js';
-export interface FeaturePriceDetail {
-    priceTypeId: number;
-    price: number;
-    priceNotAvailable?: boolean | undefined;
-}
 export interface UpstreamFeatureDetail {
     code: string;
-    displayCode?: string | undefined;
     category?: string | undefined;
     description: string;
     unitPrice?: number | undefined;
-    prices?: FeaturePriceDetail[] | undefined;
     priceNotAvailable?: boolean | undefined;
     priceNotCredible?: boolean | undefined;
     noCharge?: boolean | undefined;
@@ -19,7 +12,6 @@ export interface UpstreamFeatureDetail {
     announceDate?: string | undefined;
     withdrawnDate?: string | undefined;
     shippingStatus?: string[] | undefined;
-    shipDate?: string | undefined;
     optionCode?: string | undefined;
     productNumber?: string | undefined;
     recommendedFeature?: boolean | undefined;
@@ -43,34 +35,17 @@ export interface FeatureDetailsResultItem {
  * lifecycle dates, shipping lead times, commercial flags, and pricing.
  */
 export declare function fetchUpstreamFeatureDetails(http: DcscHttpClient, ctx: RequestCtx, ctoCode: string, sessionId: string, featureCodes: string[]): Promise<UpstreamFeatureDetail[]>;
+/** What DCSC adds to a part beyond its option row; flags appear only when set. */
 export interface FeatureSpecSummary {
     code: string;
-    displayCode?: string | undefined;
-    category?: string | undefined;
     description: string;
-    lifecycle: {
-        announceDate?: string | undefined;
-        withdrawnDate?: string | undefined;
-        isWithdrawn: boolean;
-    };
-    supply: {
-        shippingStatus?: string[] | undefined;
-        shipDate?: string | undefined;
-    };
-    commercial: {
-        topChoice: boolean;
-        recommendedFeature: boolean;
-        marketingTag: string[];
-        eccnRestricted: boolean;
-    };
-    pricing: {
-        unitPrice?: number | undefined;
-        prices?: FeaturePriceDetail[] | undefined;
-        specialBid?: boolean | undefined;
-    };
-    attributes?: Record<string, string> | undefined;
+    supply: string;
+    announced?: string;
+    /** Withdrawal date, when one is set. */
+    withdraws?: string;
+    topChoice?: true;
+    recommended?: true;
+    marketingTags?: string[];
+    specialBid?: true;
 }
-/**
- * Summarizes an upstream feature detail into structured specs.
- */
 export declare function summarizeFeatureSpec(detail: UpstreamFeatureDetail): FeatureSpecSummary;

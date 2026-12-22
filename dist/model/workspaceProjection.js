@@ -5,6 +5,7 @@ import { projectJsonPage } from './pagedJson.js';
 import { storageConnectionNetworkSource, storageComponentQuantities, storagePhysicalTemplateIds } from '../domain/storagePreferences.js';
 import { storagePhysicalConfigurations } from '../domain/storagePhysicalState.js';
 import { configurationListPrice } from '../domain/pricing.js';
+import { rackQuantities, rackQuantityMultipliers } from '../domain/rackQuantity.js';
 import { physicalIds } from '../domain/workspaceReferences.js';
 import { isObject } from '../util/coerce.js';
 import { jsonBytes } from '../util/jsonBytes.js';
@@ -51,9 +52,6 @@ function continuation(options, path, offset = 0) {
         },
     };
 }
-function collectionNavigation(options, path, total, previewed) {
-    return { total, previewed, inspect: continuation(options, path) };
-}
 function previewStringField(target, name, value, detail) {
     const bounded = boundedText(value);
     if (bounded.value !== undefined)
@@ -65,7 +63,7 @@ function previewStringField(target, name, value, detail) {
 }
 function cablePreview(cable, index, options) {
     const detail = continuation(options, ['cables', String(index)]);
-    const preview = { detail };
+    const preview = {};
     for (const name of ['id', 'fromConfigId', 'fromPort', 'toConfigId', 'toPort', 'cableCode', 'description']) {
         const value = cable[name];
         if (typeof value === 'string')
@@ -108,9 +106,11 @@ export function workspaceDetailSource(workspace) {
     ]);
     const storageQuantities = storageComponentQuantities(workspace);
     const storageAliases = storagePhysicalTemplateIds(workspace);
+    const rackMultipliers = rackQuantityMultipliers(workspace);
     const configurations = [...workspace.configurations.values()].map(session => {
         const managedTemplate = storageQuantities.has(session.configurationId);
-        const quantity = storageQuantities.get(session.configurationId) ?? session.raw.quantity ?? 1;
+        const rackQuantity = rackMultipliers.get(session.configurationId);
+        const quantity = (storageQuantities.get(session.configurationId) ?? session.raw.quantity ?? 1) * (rackQuantity ?? 1);
         const physical = managedTemplate ? storagePhysicalConfigurations(workspace, session.configurationId, session.raw) : [];
         const prices = physical.length ? physical.map(instance => configurationListPrice(instance.raw)) : [configurationListPrice(session.raw)];
         const priceAvailable = prices.every(price => price !== null);
@@ -124,6 +124,7 @@ export function workspaceDetailSource(workspace) {
             description: session.product.description,
             quantity,
             ...(managedTemplate ? { configurationQuantity: session.raw.quantity ?? 1, managedStorageTemplate: true } : {}),
+            ...(rackQuantity ? { rackQuantity } : {}),
             ...(physical.length ? { physicalInstances: physical.map(instance => ({ physicalId: instance.physicalId,
                     unitPrice: configurationListPrice(instance.raw), configuration: structuredClone(instance.raw) })) } : {}),
             unitPrice,
@@ -133,8 +134,10 @@ export function workspaceDetailSource(workspace) {
                     ? prices.reduce((total, price) => total + (price ?? 0), 0) : 0 } : {}),
         };
     });
+    const quantities = rackQuantities(workspace);
     const racks = workspace.rackSummaries.map(rack => ({
         rackId: rack.id,
+        quantity: quantities.get(rack.id) ?? 1,
         code: rack.code,
         description: rack.description,
         sizeU: rack.sizeU,
@@ -231,14 +234,12 @@ export function workspaceProjectionTotals(source) {
     const rawNonRackArea = source['rawNonRackArea'];
     const layoutErrors = source['layoutErrors'];
     const rawConnections = source['rawConnections'];
-    const autoConnectMessageGroups = source['autoConnectMessages'];
+    const autoConnectMessages = source['autoConnectMessages'];
     const standaloneSoftware = source['standaloneSoftware'];
     const integrityWarnings = source['integrityWarnings'];
     return {
         configurations: configurations.length,
         racks: racks.length,
-        rackItems: racks.reduce((sum, rack) => sum + rack.items.length, 0),
-        rackErrors: racks.reduce((sum, rack) => sum + rack.errors.length, 0),
         unracked: unracked.length,
         cables: cables.length,
         floorItems: floorItems.length,
@@ -250,20 +251,25 @@ export function workspaceProjectionTotals(source) {
         rawNonRackArea: rawNonRackArea.length,
         layoutErrors: layoutErrors.length,
         rawConnections: rawConnections.length,
-        autoConnectMessageGroups: autoConnectMessageGroups.length,
-        autoConnectMessages: autoConnectMessageGroups.reduce((sum, group) => sum + group.messages.length, 0),
+        autoConnectMessages: autoConnectMessages.length,
         standaloneSoftware: standaloneSoftware.length,
         integrityWarnings: integrityWarnings.length,
     };
 }
+/** The non-empty collections; `inspect` pages any of them by its name in `path`. */
+function presentTotals(totals) {
+    return Object.fromEntries(Object.entries(totals).filter(([, total]) => total > 0));
+}
 /** Bounded integrity fragment reusable by single-configuration and standalone summaries. */
 export function projectWorkspaceIntegrity(workspace, options) {
+    if (workspace.integrityWarnings.length === 0)
+        return { integrity: workspace.integrity };
     const integrityWarnings = [];
     const result = {
         integrity: workspace.integrity,
         integrityWarnings,
         integrityWarningCount: workspace.integrityWarnings.length,
-        integrityWarningsPage: collectionNavigation(options, ['integrityWarnings'], workspace.integrityWarnings.length, 0),
+        inspect: continuation(options, ['integrityWarnings']),
     };
     const candidates = workspace.integrityWarnings.map((warning, index) => {
         const bounded = boundedText(warning);
@@ -272,7 +278,6 @@ export function projectWorkspaceIntegrity(workspace, options) {
             : warning;
     });
     appendWhileFits(result, integrityWarnings, candidates);
-    result['integrityWarningsPage'].previewed = integrityWarnings.length;
     assertResponseFits(result);
     return result;
 }
@@ -292,7 +297,7 @@ export function projectWorkspaceSummary(workspace, options) {
             quantity: configuration['quantity'],
             unitPrice: configuration['unitPrice'],
             extendedPrice: configuration['extendedPrice'],
-            priceAvailable: configuration['priceAvailable'],
+            ...(configuration['rackQuantity'] !== undefined ? { rackQuantity: configuration['rackQuantity'] } : {}),
             ...(configuration['knownPriceSubtotal'] !== undefined ? { knownPriceSubtotal: configuration['knownPriceSubtotal'] } : {}),
             ...(configuration['managedStorageTemplate'] === true ? {
                 managedStorageTemplate: true, configurationQuantity: configuration['configurationQuantity'],
@@ -308,7 +313,8 @@ export function projectWorkspaceSummary(workspace, options) {
         const preview = {
             sizeU: rack['sizeU'], usedU: rack['usedU'], freeU: rack['freeU'],
             totalWeightKg: rack['totalWeightKg'], itemCount: rack['items'].length,
-            errorCount: rack['errors'].length, detail,
+            ...(rack['errors'].length > 0 ? { errorCount: rack['errors'].length } : {}),
+            ...(rack['quantity'] !== 1 ? { quantity: rack['quantity'] } : {}),
         };
         previewStringField(preview, 'rackId', rack['rackId'], detail);
         previewStringField(preview, 'code', rack['code'], detail);
@@ -324,7 +330,7 @@ export function projectWorkspaceSummary(workspace, options) {
     });
     const standaloneCandidates = standaloneSoftware.map((selection, index) => {
         const detail = continuation(options, ['standaloneSoftware', String(index)]);
-        const preview = { detail };
+        const preview = {};
         for (const name of ['id', 'code']) {
             const value = selection[name];
             if (typeof value === 'string')
@@ -347,21 +353,6 @@ export function projectWorkspaceSummary(workspace, options) {
     const cablePreviews = [];
     const warningPreview = [];
     const standalonePreviews = [];
-    const pages = {
-        configurations: collectionNavigation(options, ['configurations'], totals.configurations, 0),
-        cablingDiagnostics: { inspect: continuation(options, ['cablingDiagnostics']) },
-        ...(totals.cloneDependency > 0 ? { cloneDependency: collectionNavigation(options, ['cloneDependency'], totals.cloneDependency, 0) } : {}),
-        ...(totals.cloneDependencyColor > 0 ? { cloneDependencyColor: collectionNavigation(options, ['cloneDependencyColor'], totals.cloneDependencyColor, 0) } : {}),
-        racks: collectionNavigation(options, ['racks'], totals.racks, 0),
-        cables: collectionNavigation(options, ['cables'], totals.cables, 0),
-        rawConnections: collectionNavigation(options, ['rawConnections'], totals.rawConnections, 0),
-        rawRackArea: collectionNavigation(options, ['rawRackArea'], totals.rawRackArea, 0),
-        rawNonRackArea: collectionNavigation(options, ['rawNonRackArea'], totals.rawNonRackArea, 0),
-        layoutErrors: collectionNavigation(options, ['layoutErrors'], totals.layoutErrors, 0),
-        autoConnectMessages: collectionNavigation(options, ['autoConnectMessages'], totals.autoConnectMessageGroups, 0),
-        standaloneSoftware: collectionNavigation(options, ['standaloneSoftware'], totals.standaloneSoftware, 0),
-        integrityWarnings: collectionNavigation(options, ['integrityWarnings'], totals.integrityWarnings, 0),
-    };
     const combinedSubtotal = configurationSubtotal + standaloneSoftwareSubtotal + standaloneHardwareSubtotal;
     const result = {
         workspace: workspace.id,
@@ -370,40 +361,32 @@ export function projectWorkspaceSummary(workspace, options) {
             connectionGraphStale: true,
             refreshConnections: { tool: 'dcsc_auto_connect', arguments: { session: workspace.id } },
         } : {}),
-        workspaceRevision: workspace.revision,
-        revisionScope: 'workspace',
-        integrity: workspace.integrity,
-        integrityWarnings: warningPreview,
-        isMultiProduct: true,
+        ...(workspace.integrity !== 'verified' || warnings.length > 0 ? { integrity: workspace.integrity } : {}),
+        ...(warnings.length > 0 ? { integrityWarnings: warningPreview } : {}),
         totalPrice: priceIncomplete ? null : Math.round(combinedSubtotal * 100) / 100,
         ...(priceIncomplete ? { knownPriceSubtotal: Math.round(combinedSubtotal * 100) / 100 } : {}),
-        priceIncomplete,
-        subtotals: {
-            configurations: Math.round(configurationSubtotal * 100) / 100,
-            standaloneSoftware: Math.round(standaloneSoftwareSubtotal * 100) / 100,
-            ...(standaloneHardware.length > 0
-                ? { standaloneHardware: Math.round(standaloneHardwareSubtotal * 100) / 100 }
-                : {}),
-        },
+        ...(priceIncomplete ? { priceIncomplete } : {}),
+        ...(standaloneSoftware.length + standaloneHardware.length > 0 ? { subtotals: {
+                configurations: Math.round(configurationSubtotal * 100) / 100,
+                standaloneSoftware: Math.round(standaloneSoftwareSubtotal * 100) / 100,
+                ...(standaloneHardware.length > 0
+                    ? { standaloneHardware: Math.round(standaloneHardwareSubtotal * 100) / 100 }
+                    : {}),
+            } } : {}),
         currency: workspace.locale.currency,
         country: workspace.locale.country,
         configurations: configPreview,
-        racks: rackPreview,
-        cables: cablePreviews,
-        standaloneSoftware: standalonePreviews,
-        totals,
-        pages,
+        ...(racks.length > 0 ? { racks: rackPreview } : {}),
+        ...(cables.length > 0 ? { cables: cablePreviews } : {}),
+        ...(standaloneSoftware.length > 0 ? { standaloneSoftware: standalonePreviews } : {}),
+        totals: presentTotals(totals),
+        inspect: continuation(options, []),
     };
     appendWhileFits(result, configPreview, configCandidates);
     appendWhileFits(result, rackPreview, rackCandidates);
     appendWhileFits(result, cablePreviews, cableCandidates);
     appendWhileFits(result, standalonePreviews, standaloneCandidates);
     appendWhileFits(result, warningPreview, warningCandidates);
-    pages.configurations.previewed = configPreview.length;
-    pages.racks.previewed = rackPreview.length;
-    pages.cables.previewed = cablePreviews.length;
-    pages.standaloneSoftware.previewed = standalonePreviews.length;
-    pages.integrityWarnings.previewed = warningPreview.length;
     assertResponseFits(result);
     return result;
 }
@@ -418,7 +401,7 @@ export function projectWorkspaceLayout(workspace, options) {
     const unstable = racks.filter(rack => rack['stability'] && rack['stability'] !== 'PASSED');
     const unrackedCandidates = unracked.map((item, index) => {
         const detail = continuation(options, ['unracked', String(index)]);
-        const preview = { detail };
+        const preview = {};
         for (const name of ['session', 'configurationId', 'templateConfigurationId', 'code', 'description', 'physicalState']) {
             const value = item[name];
             if (typeof value === 'string')
@@ -428,7 +411,7 @@ export function projectWorkspaceLayout(workspace, options) {
     });
     const floorCandidates = floorItems.map((item, index) => {
         const detail = continuation(options, ['floorItems', String(index)]);
-        const preview = { detail };
+        const preview = {};
         previewStringField(preview, 'id', item['id'], detail);
         previewStringField(preview, 'rackId', item['rackId'], detail);
         if (typeof item['x'] === 'number')
@@ -441,22 +424,6 @@ export function projectWorkspaceLayout(workspace, options) {
     const unrackedPreview = [];
     const cablePreviews = [];
     const floorPreviews = [];
-    const pages = {
-        racks: collectionNavigation(options, ['racks'], totals.racks, 0),
-        cablingDiagnostics: { inspect: continuation(options, ['cablingDiagnostics']) },
-        ...(totals.cloneDependency > 0 ? { cloneDependency: collectionNavigation(options, ['cloneDependency'], totals.cloneDependency, 0) } : {}),
-        ...(totals.cloneDependencyColor > 0 ? { cloneDependencyColor: collectionNavigation(options, ['cloneDependencyColor'], totals.cloneDependencyColor, 0) } : {}),
-        unracked: collectionNavigation(options, ['unracked'], totals.unracked, 0),
-        cables: collectionNavigation(options, ['cables'], totals.cables, 0),
-        rawConnections: collectionNavigation(options, ['rawConnections'], totals.rawConnections, 0),
-        rawRackArea: collectionNavigation(options, ['rawRackArea'], totals.rawRackArea, 0),
-        rawNonRackArea: collectionNavigation(options, ['rawNonRackArea'], totals.rawNonRackArea, 0),
-        layoutErrors: collectionNavigation(options, ['layoutErrors'], totals.layoutErrors, 0),
-        autoConnectMessages: collectionNavigation(options, ['autoConnectMessages'], totals.autoConnectMessageGroups, 0),
-        floorItems: collectionNavigation(options, ['floorItems'], totals.floorItems, 0),
-        powerSelections: collectionNavigation(options, ['powerSelections'], totals.powerSelections, 0),
-        storageNetworks: collectionNavigation(options, ['storageNetworks'], totals.storageNetworks, 0),
-    };
     const unstablePreview = unstable.slice(0, 3)
         .map(rack => `${boundedText(String(rack['code'])).value}=${boundedText(String(rack['stability'])).value}`);
     const result = {
@@ -467,11 +434,11 @@ export function projectWorkspaceLayout(workspace, options) {
             refreshConnections: { tool: 'dcsc_auto_connect', arguments: { session: workspace.id } },
         } : {}),
         racks: rackPreview,
-        unracked: unrackedPreview,
-        cables: cablePreviews,
-        floorItems: floorPreviews,
-        totals,
-        pages,
+        ...(unracked.length > 0 ? { unracked: unrackedPreview } : {}),
+        ...(cables.length > 0 ? { cables: cablePreviews } : {}),
+        ...(floorItems.length > 0 ? { floorItems: floorPreviews } : {}),
+        totals: presentTotals(totals),
+        inspect: continuation(options, []),
         ...(unstable.length > 0
             ? {
                 stabilityWarning: `Centre-of-gravity check returned ${unstablePreview.join(', ')}` +
@@ -479,7 +446,6 @@ export function projectWorkspaceLayout(workspace, options) {
                     'FAILED means the rack is not safe to ship as laid out.',
             }
             : {}),
-        note: 'Layout is what DCSC validated at placement time. Follow pages.inspect/detail continuations for the complete elevation and cabling.',
     };
     for (let rackIndex = 0; rackIndex < racks.length; rackIndex += 1) {
         const rack = racks[rackIndex];
@@ -489,12 +455,11 @@ export function projectWorkspaceLayout(workspace, options) {
         const preview = {
             sizeU: rack['sizeU'], usedU: rack['usedU'], freeU: rack['freeU'],
             emptyWeightKg: rack['emptyWeightKg'], totalWeightKg: rack['totalWeightKg'],
-            floorTile: rackAttachmentPreview(rack['floorTile'], detail, 'floor'),
-            powerSelection: rackAttachmentPreview(rack['powerSelection'], detail, 'power'),
-            itemCount: items.length, errorCount: errors.length,
-            items: [], errors: [], itemsReturned: 0, errorsReturned: 0,
-            itemsComplete: items.length === 0, errorsComplete: errors.length === 0,
-            detail,
+            ...(rack['quantity'] !== 1 ? { quantity: rack['quantity'] } : {}),
+            ...(rack['floorTile'] ? { floorTile: rackAttachmentPreview(rack['floorTile'], detail, 'floor') } : {}),
+            ...(rack['powerSelection'] ? { powerSelection: rackAttachmentPreview(rack['powerSelection'], detail, 'power') } : {}),
+            itemCount: items.length, items: [],
+            ...(errors.length > 0 ? { errorCount: errors.length, errors: [] } : {}),
         };
         for (const name of ['rackId', 'code', 'description', 'stability']) {
             const value = rack[name];
@@ -511,7 +476,7 @@ export function projectWorkspaceLayout(workspace, options) {
             const item = items[itemIndex];
             const itemDetail = continuation(options, ['racks', String(rackIndex), 'items', String(itemIndex)]);
             const itemPreview = {
-                position: item['position'], endPosition: item['endPosition'], sizeU: item['sizeU'], detail: itemDetail,
+                position: item['position'], endPosition: item['endPosition'], sizeU: item['sizeU'],
             };
             for (const name of ['id', 'code', 'description', 'session']) {
                 const value = item[name];
@@ -519,12 +484,8 @@ export function projectWorkspaceLayout(workspace, options) {
                     previewStringField(itemPreview, name, value, itemDetail);
             }
             itemPreviews.push(itemPreview);
-            preview['itemsReturned'] = itemPreviews.length;
-            preview['itemsComplete'] = itemPreviews.length === items.length;
             if (!fitsResponse(result)) {
                 itemPreviews.pop();
-                preview['itemsReturned'] = itemPreviews.length;
-                preview['itemsComplete'] = false;
                 break;
             }
         }
@@ -532,19 +493,15 @@ export function projectWorkspaceLayout(workspace, options) {
         for (let errorIndex = 0; errorIndex < errors.length; errorIndex += 1) {
             const error = errors[errorIndex];
             const errorDetail = continuation(options, ['racks', String(rackIndex), 'errors', String(errorIndex)]);
-            const errorPreview = { detail: errorDetail };
+            const errorPreview = {};
             for (const name of ['code', 'message']) {
                 const value = error[name];
                 if (typeof value === 'string')
                     previewStringField(errorPreview, name, value, errorDetail);
             }
             errorPreviews.push(errorPreview);
-            preview['errorsReturned'] = errorPreviews.length;
-            preview['errorsComplete'] = errorPreviews.length === errors.length;
             if (!fitsResponse(result)) {
                 errorPreviews.pop();
-                preview['errorsReturned'] = errorPreviews.length;
-                preview['errorsComplete'] = false;
                 break;
             }
         }
@@ -552,10 +509,6 @@ export function projectWorkspaceLayout(workspace, options) {
     appendWhileFits(result, unrackedPreview, unrackedCandidates);
     appendWhileFits(result, cablePreviews, cables.map((cable, index) => cablePreview(cable, index, options)));
     appendWhileFits(result, floorPreviews, floorCandidates);
-    pages.racks.previewed = rackPreview.length;
-    pages.unracked.previewed = unrackedPreview.length;
-    pages.cables.previewed = cablePreviews.length;
-    pages.floorItems.previewed = floorPreviews.length;
     assertResponseFits(result);
     return result;
 }

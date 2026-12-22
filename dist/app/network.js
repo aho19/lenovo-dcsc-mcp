@@ -59,8 +59,7 @@ export async function browseNetwork(rt, query) {
         base: { ...(query.session ? { session: query.session } : {}),
             ...(workspace ? { revision: workspace.revision } : {}),
             solutionMode: solution.solutionMode, currency: ctx.locale.currency,
-            collection: query.collection, total: all.length, offset: query.offset, limit: query.limit,
-            collections: Object.fromEntries(Object.entries(fabric).map(([key, values]) => [key, values?.length ?? 0])) },
+            collection: query.collection, total: all.length },
     });
 }
 async function setNodeRole(rt, session, role, expectedRevision) {

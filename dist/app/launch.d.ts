@@ -14,6 +14,8 @@ interface LaunchOptions {
     ctx: RequestCtx;
     label?: string | undefined;
     workspaceId?: string | undefined;
+    /** Leave DCSC's recalculation to the next layout sync or settleConfigurations. Until it has run, price and selections may still change. */
+    postponeRecalculation?: boolean | undefined;
 }
 /**
  * Which solution modes' catalogs contain each of these product codes.
@@ -28,11 +30,15 @@ interface LaunchOptions {
  * Costs at most one request per mode per day thanks to the catalog cache.
  */
 export declare function modesContaining(rt: Runtime, ctx: RequestCtx, codes: string[]): Promise<Map<string, string[]>>;
-/**
- * Launches a configuration and opens a session within a workspace.
- */
+/** What DCSC offers for a product in a solution mode, without opening a session. */
+export declare function launchTree(rt: Runtime, productCode: string, solution: SolutionContext, ctx: RequestCtx): Promise<RawConfiguration>;
+/** Launches a configuration and opens a session within a workspace. */
 export declare function launch(rt: Runtime, opts: LaunchOptions): Promise<ConfigSession>;
+/** Launches several products into one workspace, all or none. */
+export declare function launchAll(rt: Runtime, productCodes: string[], opts: Omit<LaunchOptions, 'productCode'>): Promise<ConfigSession[]>;
 export declare function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<CreateSessionInput>;
+/** Finishes the recalculations postponed at launch for the workspace of a handle. The revision does not change. */
+export declare function settleConfigurations(rt: Runtime, handle: string): Promise<void>;
 export declare function autoDerive(rt: Runtime, reduced: ReducedConfiguration, opts: {
     ctx: RequestCtx;
     solution: SolutionContext;

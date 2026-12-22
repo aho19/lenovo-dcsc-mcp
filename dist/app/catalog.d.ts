@@ -1,3 +1,5 @@
+import { type FeatureSpecSummary } from '../domain/featureDetails.js';
+import type { ConfigSession } from '../model/session.js';
 import type { Runtime } from './runtime.js';
 export declare const CATEGORY_KINDS: readonly ['detail', 'services', 'caseStudies', 'conditions', 'products', 'topChoiceCountry', 'productFunctions', 'displayOrders', 'staticFeatures'];
 export type CategoryKind = (typeof CATEGORY_KINDS)[number];
@@ -12,7 +14,10 @@ export declare function settingsGet(rt: Runtime, args: {
         currency: string;
     };
     withdrawnSince: string | null;
-    solutionModes: import("../domain/context.js").SolutionModeInfo[];
+    solutionModes: {
+        mode: string;
+        description: string | undefined;
+    }[];
     locales?: Record<string, unknown>;
 }>;
 export declare function settingsSet(rt: Runtime, args: {
@@ -125,16 +130,18 @@ export declare function subTabRecommendations(rt: Runtime, args: {
     count: number;
     recommendations: import("../domain/recommendations.js").SubTabRecommendation[];
 }>;
-export declare function featureSpecs(rt: Runtime, args: {
-    session?: string | undefined;
-    ctoCode?: string | undefined;
-    codes: string[];
-    solutionMode?: string | undefined;
-}): Promise<{
-    ctoCode: string;
-    count: number;
-    features: import("../domain/featureDetails.js").FeatureSpecSummary[];
-}>;
+/** Supply and lifecycle of parts of a configuration. The first call loads every part it offers, which DCSC answers in one request. */
+export declare function featureSpecs(rt: Runtime, session: ConfigSession, codes: string[]): Promise<Map<string, FeatureSpecSummary>>;
+/** Loads supply while the agent decides what to look at. A failure surfaces on the first real lookup. */
+export declare function preloadFeatureSpecs(rt: Runtime, session: ConfigSession): void;
+export interface OfferElsewhere {
+    solutionMode: string;
+    section: string;
+    code: string;
+    desc: string;
+}
+/** Looks for parts this configuration lacks in the other solution modes that sell the same product. */
+export declare function findInOtherModes(rt: Runtime, session: ConfigSession, queries: string[]): Promise<Map<string, OfferElsewhere[]>>;
 export declare function smartRecommendations(rt: Runtime, args: {
     type?: 'summary' | 'smart-lfo' | undefined;
     session?: string | undefined;

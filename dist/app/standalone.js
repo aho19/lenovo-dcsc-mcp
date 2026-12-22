@@ -1,5 +1,5 @@
 import { reconcileImportedSoftwareCatalog, SERVICE_METADATA_REFRESH_WARNING } from '../domain/importStandalone.js';
-import { fetchSupplyStatus } from '../domain/supplyStatus.js';
+import { describeSupply, fetchSupplyStatus } from '../domain/supplyStatus.js';
 import { renderRackImage } from '../domain/rackImage.js';
 import { buildExportData, buildExportForm, buildGroups, } from '../domain/reduce.js';
 import { projectCatalogPage } from '../model/catalogPage.js';
@@ -114,7 +114,7 @@ export async function lookupParts(rt, args) {
             ...(args.types !== undefined ? { types: args.types } : {}),
         });
         items = result.items.map((item) => ({ code: item.code, description: item.description,
-            type: item.type, nextAction: item.nextAction }));
+            type: item.type }));
         snapshots.delete(snapshotKey);
         snapshots.set(snapshotKey, { at: now, items });
         while (snapshots.size > MAX_PART_LOOKUP_SNAPSHOTS) {
@@ -137,6 +137,7 @@ export async function partSupplyStatus(rt, ctx, targetCode, type) {
             code: supply.code,
             type: supply.type,
             country: supply.country,
+            supply: describeSupply(supply.shippingStatus),
             shippingStatus: supply.shippingStatus,
         };
     }
@@ -145,6 +146,7 @@ export async function partSupplyStatus(rt, ctx, targetCode, type) {
             code: targetCode,
             type,
             country: ctx.locale.country,
+            supply: 'unknown',
             shippingStatus: [],
         };
     }

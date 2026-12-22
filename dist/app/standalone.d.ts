@@ -11,7 +11,6 @@ export type PartLookupItem = {
     code: string;
     description: string;
     type: string;
-    nextAction: string;
 };
 export interface PartLookupArgs {
     keyword: string;
@@ -24,6 +23,7 @@ export interface SupplyStatusProjection {
     code: string;
     type: string;
     country: string;
+    supply: string;
     shippingStatus: unknown;
 }
 export declare function requireWorkspace(rt: Runtime, handle: string): WorkspaceSession;

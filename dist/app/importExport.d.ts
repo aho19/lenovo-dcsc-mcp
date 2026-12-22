@@ -127,3 +127,4 @@ export interface ImportArgs {
     solutionMode?: string | undefined;
 }
 export declare function importArtifact(rt: Runtime, args: ImportArgs): Promise<Record<string, unknown>>;
+export declare function projectImport(rt: Pick<Runtime, 'sessions'>, res: ImportResult): Record<string, unknown>;
