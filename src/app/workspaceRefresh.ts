@@ -77,7 +77,6 @@ export async function syncLayout(rt: Runtime, ws: WorkspaceSession,
   const requestContext = { ...ctx, locale: ws.locale, solution: ws.solution };
   const mode = workspaceHardwareMode(ws.configurations.values());
   ws.rackArea = rackArea;
-  delete ws.serverState.rackCustomizationReady;
   const importedCablePlans = opts.preserveImportedManualCables
     ? importedManualCableSelections(manualCablingInput(ws)) : [];
   const customize = async () => {
@@ -455,6 +454,8 @@ export function acceptDerivedWorkspaceConfigurations(ws: WorkspaceSession, respo
     response = { ...wrapper, configurations: (wrapper.configurations as RawConfiguration[])
       .map(configuration => configuration && typeof configuration === 'object' && !Array.isArray(configuration)
         ? withDerivedPlacements(configuration, wrapper) : configuration) };
+    const recalculated = new Set((wrapper.configurations as RawConfiguration[]).map(configuration => configuration?.id));
+    for (const session of ws.configurations.values()) if (recalculated.has(session.configurationId)) session.primed = true;
   }
   const aliases = new Map([...storagePhysicalTemplateIds(ws)].filter(([id, template]) => id !== template));
   const current = [...ws.configurations.values()].map(session => session.raw);
@@ -495,9 +496,6 @@ export function acceptWorkspaceConfigurations(ws: WorkspaceSession, values: unkn
       throw new Error(`DCSC returned an unknown, duplicate or incomplete configuration ${id}. Workspace was not committed.`);
     }
     seen.add(id);
-    if (Array.isArray(ws.serverState.rackCustomizationReady)) {
-      ws.serverState.rackCustomizationReady = ws.serverState.rackCustomizationReady.filter(value => value !== id);
-    }
     session.raw = { ...preserveUnconfiguredSelections(session.raw,
       projectAutoDerivedSelections(raw, ws.serverState.autoDerivedResults).configuration),
       quantity: session.raw.quantity ?? 1,

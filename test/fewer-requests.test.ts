@@ -60,7 +60,7 @@ function setup(recalculate: () => Promise<RawConfiguration>) {
   };
   const launch = () => call('dcsc_launch', { mode: 'cto', productCode: 'NODE' });
   const count = (suffix: string) => sent.filter(path => path.endsWith(suffix)).length;
-  return { call, launch, count };
+  return { service, handlers, call, launch, count };
 }
 
 describe('recalculation after launch', () => {
@@ -82,6 +82,22 @@ describe('recalculation after launch', () => {
     const changed = await call('dcsc_configure', { session, expectedRevision: launched['revision'], salesQuantity: 3 });
     expect(changed).toMatchObject({ totalPrice: 250, extendedPrice: 750, priceChange: 500 });
     expect(count('/autoDerive')).toBe(2);
+  });
+
+  it('opens several products in one workspace, or none when one fails', async () => {
+    const { service, call, handlers } = setup(async () => tree(250, [memory], 2));
+    const several = await call('dcsc_launch', { mode: 'cto', productCode: ['NODE', 'NODE'] });
+    const configurations = several['configurations'] as Obj[];
+    expect(new Set(configurations.map(configuration => configuration['session'])).size).toBe(2);
+    expect(service.sessions.getWorkspace(configurations[1]!['session'] as string)!.id).toBe(several['workspace']);
+    for (const { session } of configurations) {
+      expect(await call('dcsc_configuration_get', { session, view: 'summary' })).toMatchObject({ totalPrice: 250 });
+    }
+    const send = vi.mocked(service.http.send);
+    const answer = send.getMockImplementation()!;
+    send.mockImplementation(async request => { if (request.path.includes('BAD')) throw new Error('no such product'); return answer(request); });
+    expect((await handlers.get('dcsc_launch')!({ mode: 'cto', productCode: ['NODE', 'BAD'] })).isError).toBe(true);
+    expect(service.sessions.listWorkspaces()).toHaveLength(1);
   });
 
   it('keeps the launch usable, and does not try again, when DCSC cannot recalculate it', async () => {

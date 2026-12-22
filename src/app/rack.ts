@@ -181,51 +181,46 @@ export async function scaleOut(rt: Runtime, opts: {
  * export endpoint fail with "Index 0 out of bounds for length 0".
  */
 export async function addRack(rt: Runtime, sessionHandle: string, rackCode: string, ctx: RequestCtx, expectedRevision?: number,
-  containedConfiguration?: string): Promise<LayoutResult> {
+  contents: Array<Omit<RackPlacement, 'rackId'>> = []): Promise<LayoutResult> {
   const ws = rt.sessions.getWorkspace(sessionHandle);
   if (!ws) throw new Error(`Session / Workspace ${sessionHandle} not found`);
   // Avoid unnecessary launch requests on an already-stale call. Atomic creation
   // checks again under the workspace lock after remote preparation.
   assertWorkspaceRevision(ws, expectedRevision);
-  if (containedConfiguration !== undefined) {
-    const item = ws.nonRackArea.find(candidate => candidate['id'] === ws.configurations.get(containedConfiguration)?.configurationId);
-    if (!item) throw new Error(`Configuration ${containedConfiguration} is not a non-rack item of this workspace.`);
-  }
+  resolvePlacements(ws, contents);
 
-  const prepared = await prepareLaunch(rt, {
-    productCode: rackCode,
-    mode: 'cto',
-    solution: ws.solution,
-    ctx,
-    workspaceId: ws.id,
-  });
-
-  const rackCtx = { ...ctx, locale: ws.locale, solution: ws.solution };
-  const envelope = await openRackEnvelope(rt, rackCtx, rackCode, ws.solution.solutionMode);
+  const { prepared, envelope } = await launchRack(rt, ws, rackCode, ctx);
 
   let result: LayoutResult | undefined;
   await rt.sessions.createManyAtomic([prepared], {
     remoteApplied: true,
-    actionHistory: addHistoryFactory(prepared.configurationId),
+    actionHistory: (before, after) => [addHistoryFactory(prepared.configurationId), moveHistoryFactory(...contents.map(entry => entry.sessionId))]
+      .flatMap(events => events(before, after) ?? []),
     workspaceHandle: ws.id, expectedRevision,
     prepare: async (draft, created) => {
       const rackSession = created[0]!;
-      const next = [...draft.rackArea, buildRackObject(envelope, rackSession.configurationId)];
-      result = await syncLayout(rt, draft, next, ctx);
-      if (containedConfiguration !== undefined) {
-        result = await placeInRackDraft(rt, draft, { rackId: rackSession.configurationId, sessionId: containedConfiguration, ctx });
-      }
+      const rackId = rackSession.configurationId;
+      draft.rackArea = [...draft.rackArea, buildRackObject(envelope, rackId)];
+      result = contents.length > 0
+        ? await placeManyInRackDraft(rt, draft, { placements: contents.map(entry => ({ ...entry, rackId })), ctx })
+        : await syncLayout(rt, draft, draft.rackArea, ctx);
     },
   });
   if (!result) throw new Error('Rack creation did not produce a layout.');
   return result;
 }
 
-async function openRackEnvelope(rt: Runtime, ctx: RequestCtx, rackCode: string, solutionMode: string) {
-  await openRackLaunch(rt.http, ctx, rackCode, solutionMode);
-  const envelope = (await fetchEnvelopes(rt.http, ctx, [{ code: rackCode, type: 'rack' }])).get(rackCode.toUpperCase());
+/** The rack stays unrecalculated: the layout sync that adds it recalculates the whole workspace. */
+async function launchRack(rt: Runtime, ws: WorkspaceSession, rackCode: string, ctx: RequestCtx) {
+  const rackCtx = { ...ctx, locale: ws.locale, solution: ws.solution };
+  const [prepared, envelopes] = await Promise.all([
+    prepareLaunch(rt, { productCode: rackCode, mode: 'cto', solution: ws.solution, ctx, workspaceId: ws.id, postponeRecalculation: true }),
+    openRackLaunch(rt.http, rackCtx, rackCode, ws.solution.solutionMode)
+      .then(() => fetchEnvelopes(rt.http, rackCtx, [{ code: rackCode, type: 'rack' }])),
+  ]);
+  const envelope = envelopes.get(rackCode.toUpperCase());
   if (!envelope) throw new Error(`DCSC returned no physical data for rack ${rackCode}. Use dcsc_rack_get for valid codes.`);
-  return envelope;
+  return { prepared, envelope };
 }
 
 /** Website Add Hardware on a rack: DCSC places the catalog product, then it is launched and customized as a configuration. */
@@ -246,7 +241,8 @@ export async function addHardware(rt: Runtime, sessionHandle: string,
       nonRackArea: payload.nonRackArea, rackArea: payload.rackArea } },
   layoutToggleOverrides(ws.serverState));
 
-  const prepared = await prepareLaunch(rt, { productCode: opts.productCode, mode: 'cto', solution: ws.solution, ctx: opts.ctx, workspaceId: ws.id });
+  const prepared = await prepareLaunch(rt, { productCode: opts.productCode, mode: 'cto', solution: ws.solution, ctx: opts.ctx, workspaceId: ws.id,
+    postponeRecalculation: true });
   let result: LayoutResult | undefined;
   await rt.sessions.createManyAtomic([prepared], {
     remoteApplied: true,
@@ -272,8 +268,7 @@ export async function changeRackModel(rt: Runtime, sessionHandle: string,
   if (!current) throw new Error(`Rack ${opts.rackId} not found in this workspace.`);
   if (current['code'] === opts.rackCode) throw new Error(`Rack ${opts.rackId} is already model ${opts.rackCode}.`);
 
-  const prepared = await prepareLaunch(rt, { productCode: opts.rackCode, mode: 'cto', solution: ws.solution, ctx: opts.ctx, workspaceId: ws.id });
-  const envelope = await openRackEnvelope(rt, { ...opts.ctx, locale: ws.locale, solution: ws.solution }, opts.rackCode, ws.solution.solutionMode);
+  const { prepared, envelope } = await launchRack(rt, ws, opts.rackCode, opts.ctx);
   let result: LayoutResult | undefined;
   await rt.sessions.createManyAtomic([prepared], {
     remoteApplied: true,
@@ -309,13 +304,7 @@ export async function placeInRack(rt: Runtime, sessionHandle: string,
     expectedRevision: opts.expectedRevision,
     remoteApplied: true,
     actionHistory: moveHistoryFactory(opts.sessionId),
-  }, ws => placeInRackDraft(rt, ws, opts));
-}
-
-/** Places a configuration in a rack on a transaction draft; callers own the transaction. */
-async function placeInRackDraft(rt: Runtime, ws: WorkspaceSession,
-  opts: { rackId: string; sessionId: string; position?: number | undefined; ctx: RequestCtx }): Promise<LayoutResult> {
-  return placeManyInRackDraft(rt, ws, { placements: [opts], ctx: opts.ctx });
+  }, ws => placeManyInRackDraft(rt, ws, { placements: [opts], ctx: opts.ctx }));
 }
 
 export type RackPlacement = { rackId: string; sessionId: string; position?: number | undefined };
@@ -331,24 +320,19 @@ export const MAX_BATCH_PLACEMENTS = 100;
  */
 export async function placeManyInRack(rt: Runtime, sessionHandle: string,
   opts: { placements: RackPlacement[]; expectedRevision?: number | undefined; ctx: RequestCtx }): Promise<LayoutResult> {
-  const ids = opts.placements.map(placement => placement.sessionId);
   return rt.sessions.transact(workspaceId(rt, sessionHandle), {
     expectedRevision: opts.expectedRevision,
     remoteApplied: true,
-    actionHistory: (before, after) => ids.flatMap(id => {
-      const event = moveHistoryFactory(id)(before, after);
-      return event === undefined ? [] : Array.isArray(event) ? event : [event];
-    }),
+    actionHistory: moveHistoryFactory(...opts.placements.map(placement => placement.sessionId)),
   }, ws => placeManyInRackDraft(rt, ws, opts));
 }
 
-async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
-  opts: { placements: RackPlacement[]; ctx: RequestCtx }): Promise<LayoutResult> {
-  if (opts.placements.length === 0) throw new Error('Give at least one placement.');
-  if (opts.placements.length > MAX_BATCH_PLACEMENTS) {
+/** The item each placement moves; throws for anything that cannot go into a rack. */
+function resolvePlacements<T extends Omit<RackPlacement, 'rackId'>>(ws: WorkspaceSession, placements: T[]) {
+  if (placements.length > MAX_BATCH_PLACEMENTS) {
     throw new Error(`At most ${MAX_BATCH_PLACEMENTS} placements per call.`);
   }
-  const resolved = opts.placements.map((placement) => {
+  const resolved = placements.map((placement) => {
     const aliasTemplateId = storagePhysicalTemplateIds(ws).get(placement.sessionId);
     const target = ws.configurations.get(placement.sessionId) ?? [...ws.configurations.values()].find((session) =>
       session.configurationId === (aliasTemplateId ?? placement.sessionId));
@@ -362,16 +346,22 @@ async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
     if (ws.rackArea.some((rack) => rack.id === target.configurationId)) {
       throw new Error('A rack cabinet cannot be placed inside another rack.');
     }
-    if (!ws.rackArea.some((r) => String(r['id']) === placement.rackId)) {
-      throw new Error(`Rack ${placement.rackId} not found in this workspace. Add one with dcsc_rack_add.`);
-    }
     return { ...placement, target, physicalId: aliasTemplateId ? placement.sessionId : target.configurationId };
   });
-  const batched = (entry: { sessionId: string }, message: string): string =>
-    resolved.length === 1 ? message : `${entry.sessionId}: ${message}`;
   const duplicate = resolved.find((entry, index) =>
     resolved.findIndex(other => other.physicalId === entry.physicalId) !== index);
   if (duplicate) throw new Error(`${duplicate.sessionId} appears more than once in this batch.`);
+  return resolved;
+}
+
+async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
+  opts: { placements: RackPlacement[]; ctx: RequestCtx }): Promise<LayoutResult> {
+  if (opts.placements.length === 0) throw new Error('Give at least one placement.');
+  const missing = opts.placements.find(placement => !ws.rackArea.some(rack => String(rack['id']) === placement.rackId));
+  if (missing) throw new Error(`Rack ${missing.rackId} not found in this workspace. Add one with dcsc_rack_add.`);
+  const resolved = resolvePlacements(ws, opts.placements);
+  const batched = (entry: { sessionId: string }, message: string): string =>
+    resolved.length === 1 ? message : `${entry.sessionId}: ${message}`;
 
   // One envelope lookup for every distinct product in the batch.
   const requests = new Map<string, ReturnType<typeof buildEnvelopeRequest>>();

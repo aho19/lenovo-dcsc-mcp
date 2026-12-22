@@ -3,40 +3,18 @@ import type { WorkspaceSession } from '../model/session.js';
 import { usesCtoWire } from './modeFamily.js';
 import { buildAutoDeriveRequest } from './reduce.js';
 import { isObject } from '../util/coerce.js';
-import { autoDerivePath, type AutoDerivePath } from './endpoints.js';
-
-export interface RackRecustomizePlan {
-  endpoint: 'rack_recustomize';
-  method: 'POST';
-  path: AutoDerivePath;
-  query: {
-    configurationId: string;
-    entranceFlag: 'customize';
-    guideMode: boolean;
-  };
-  body: Record<string, unknown>;
-}
-
-export interface RackRecustomizeResult {
-  configuration: RawConfiguration;
-  /**
-   * Lossless response metadata for the workspace server-state envelope. The
-   * caller decides when to publish it with the configuration transaction.
-   */
-  responseState: Record<string, unknown>;
-}
 
 /**
- * Builds the derive the SPA sends when the user chooses Rack > Customize.
+ * Builds the derive body the SPA sends when the user chooses Rack > Customize.
  *
  * This is distinct from a summary/workspace derive: every configuration is
  * context for rack rules, while `customizingIds` contains only the rack being
  * opened. DCSC returns a newly hydrated full configuration for that rack.
  */
-export function buildRackRecustomizePlan(
+export function buildRackRecustomizeBody(
   workspace: WorkspaceSession,
   rackConfigurationId: string,
-): RackRecustomizePlan {
+): Record<string, unknown> {
   const session = [...workspace.configurations.values()]
     .find((candidate) => candidate.configurationId === rackConfigurationId);
   if (!session) throw new Error(`Rack ${rackConfigurationId} has no configuration session.`);
@@ -52,17 +30,7 @@ export function buildRackRecustomizePlan(
     autoCorrect,
   });
   body['customizingIds'] = [rackConfigurationId];
-  return {
-    endpoint: 'rack_recustomize',
-    method: 'POST',
-    path: autoDerivePath('ctos'),
-    query: {
-      configurationId: rackConfigurationId,
-      entranceFlag: 'customize',
-      guideMode: workspace.validationMode === 'guided',
-    },
-    body,
-  };
+  return body;
 }
 
 /**
@@ -73,7 +41,7 @@ export function buildRackRecustomizePlan(
 export function parseRackRecustomizeResult(
   raw: unknown,
   rackConfigurationId: string,
-): RackRecustomizeResult {
+): RawConfiguration {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('DCSC rack recustomization returned a non-object response. No local state was changed.');
   }
@@ -87,7 +55,5 @@ export function parseRackRecustomizeResult(
   if (!Array.isArray(configuration.tabs)) {
     throw new Error('DCSC rack recustomization returned an incomplete configuration without tabs. No local state was changed.');
   }
-  const responseState = structuredClone(response);
-  delete responseState['configurations'];
-  return { configuration: structuredClone(configuration), responseState };
+  return structuredClone(configuration);
 }

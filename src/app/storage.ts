@@ -264,7 +264,6 @@ export async function placeStorageNetwork(rt: Runtime, handle: string, opts: {
     draft.serverState.layoutErrors = structuredClone(layout.errors);
     draft.serverState.floorInformation = buildFloorState(draft).information;
     delete draft.serverState.connectionGraphInvalidation;
-    delete draft.serverState.rackCustomizationReady;
     draft.cables = projectConnectionGraph(layout.connections).cables;
     return { placements, templates };
   });
@@ -385,7 +384,6 @@ async function openStorageComponent(rt: Runtime, handle: string, opts: {
     draft.serverState.layoutErrors = structuredClone(layout.errors);
     draft.cables = projectConnectionGraph(layout.connections).cables;
     draft.serverState.floorInformation = buildFloorState(draft).information;
-    delete draft.serverState.rackCustomizationReady;
     return opened;
   });
   return { workspace: workspace.id, revision: workspace.revision, storageName: opts.name, ...opened };

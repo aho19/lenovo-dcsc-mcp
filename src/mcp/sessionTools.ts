@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import { compareScenarios, sizeScaleOut } from '../app/compare.js';
-import { launchEntry, LAUNCH_MODES } from '../app/launchEntry.js';
+import { launchEntry, LAUNCH_MODES, MAX_LAUNCHES } from '../app/launchEntry.js';
 import { assertWorkspaceRevision } from '../app/serviceHelpers.js';
 import { BASKETS } from '../app/standalone.js';
 import { inspectValidationJobs } from '../app/validation.js';
@@ -16,6 +16,7 @@ import {
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 import { redactConfig } from '../config/schema.js';
 import { projectSummary } from '../model/project.js';
+import type { ConfigSession } from '../model/session.js';
 import { listSessionRecoveryArchives } from '../session/persist.js';
 import { projectJsonPage } from '../model/pagedJson.js';
 import { jsonBytes } from '../util/jsonBytes.js';
@@ -50,6 +51,11 @@ const compareSchema = z.discriminatedUnion('kind', [
     insight: z.enum(['serviceSaving', 'flagSummary']).optional().default('serviceSaving') }),
 ]);
 
+function launchSummary(session: ConfigSession, revision: number) {
+  return projectSummary({ sessionId: session.id, revision, raw: session.raw, index: session.index,
+    currency: session.locale.currency, country: session.locale.country });
+}
+
 export function registerSessionTools(server: McpServer, service: DcscService): void {
 
   server.registerTool(
@@ -58,11 +64,12 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Start configuring',
       description:
-        'Opens a configuration, reference solution, software or services basket, or loads the Unconfigured options of a session. Pass session to add to an existing workspace.',
+        'Opens a configuration, reference solution, software or services basket, or loads the Unconfigured options of a session.',
       inputSchema: {
         mode: z.enum(LAUNCH_MODES).optional().default('cto')
           .describe('cto, lfo (preconfigured) or lfo-as-cto for hardware; reference-solution; software; services; unconfigured.'),
-        productCode: z.string().optional().describe('Product code, e.g. "7D73CTO1WW". Required for hardware and services.'),
+        productCode: z.union([z.string(), z.array(z.string()).min(1).max(MAX_LAUNCHES)]).optional()
+          .describe('E.g. "7D73CTO1WW"; a list opens several hardware products at once.'),
         sid: z.string().max(160).optional().describe('Reference solution SID or CRN id, for mode reference-solution.'),
         session: z.string().optional().describe('Existing workspace to add to, or the configuration for mode unconfigured.'),
         expectedRevision,
@@ -70,43 +77,36 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
         solutionMode: z.string().optional(),
         replace: z.boolean().optional().default(false).describe('Software and services: reset the basket.'),
         refresh: z.boolean().optional().default(false).describe('Software and services: reload the catalog and keep selections.'),
-        productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: quantity of the serviced product.'),
-        productDescription: z.string().optional().describe('Services: description of the serviced product.'),
+        productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: serviced product quantity.'),
+        productDescription: z.string().optional().describe('Services: serviced product description.'),
         subCategory: z.string().optional().default('Point of Sale').describe('Services: sub-category.'),
       },
     },
     async (args) =>
       guard(async () => {
         const outcome = await launchEntry(service, args);
-        if (outcome.kind === 'configuration' || outcome.kind === 'unconfigured') {
-          const session = outcome.session;
-          const workspace = requireWorkspaceOf(service, session.id);
-          return {
-            workspace: workspace.id,
-            ...projectSummary({
-              sessionId: session.id,
-              revision: workspace.revision,
-              raw: session.raw,
-              index: session.index,
-              currency: session.locale.currency,
-              country: session.locale.country,
-            }),
-            ...(outcome.kind === 'configuration'
+        if (outcome.kind === 'hardware') {
+          const { solutionMode, launched } = outcome;
+          const { id, revision } = requireWorkspaceOf(service, launched[0]!.session.id);
+          const configurations = launched.map(({ session, productCode, availableIn, outOfCatalog }) => ({
+            ...launchSummary(session, revision),
+            availableIn,
+            ...(outOfCatalog
               ? {
-                  solutionMode: outcome.solutionMode,
-                  availableIn: outcome.availableIn,
-                  ...(outcome.outOfCatalog
-                    ? {
-                        warning:
-                          `${args.productCode} is not in the "${outcome.solutionMode}" catalog ` +
-                          `(it belongs to: ${outcome.availableIn.join(', ')}). This session will configure and price ` +
-                          'normally, but exporting it and importing it back under this mode will fail. ' +
-                          `Relaunch with solutionMode "${outcome.availableIn[0]}" unless you have a reason not to.`,
-                      }
-                    : {}),
+                  warning:
+                    `${productCode} is not in the "${solutionMode}" catalog ` +
+                    `and an export of it cannot be imported back. Relaunch with solutionMode "${availableIn[0]}".`,
                 }
-              : { note: 'Unconfigured options are loaded; read them with dcsc_configuration_get and edit them with dcsc_configure.' }),
-          };
+              : {}),
+          }));
+          return configurations.length === 1
+            ? { workspace: id, ...configurations[0]!, solutionMode }
+            : { workspace: id, revision, solutionMode, configurations: configurations.map(({ revision: _revision, ...rest }) => rest) };
+        }
+        if (outcome.kind === 'unconfigured') {
+          const { id, revision } = requireWorkspaceOf(service, outcome.session.id);
+          return { workspace: id, ...launchSummary(outcome.session, revision),
+            note: 'Unconfigured options are loaded; read them with dcsc_configuration_get and edit them with dcsc_configure.' };
         }
         if (outcome.kind === 'reference-solution') {
           const { result } = outcome;

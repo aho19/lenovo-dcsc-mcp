@@ -167,6 +167,13 @@ function projectPduListing(service: DcscService, session: string, result: Awaite
   };
 }
 
+function quantityWarning(service: DcscService, placed: Array<{ configuration: string }>): { quantityWarning?: string } {
+  const multiples = placed.map(entry => entry.configuration).filter(id => (service.sessions.get(id)?.raw.quantity ?? 1) > 1);
+  return multiples.length === 0 ? {} : { quantityWarning:
+    `${multiples.join(', ')} have quantity above 1, but placement added ONE item each to the rack. ` +
+    'Use action clone with a count and place each copy to model the real cabinet.' };
+}
+
 export function registerRackLayoutTools(server: McpServer, service: DcscService): void {
 
   server.registerTool(
@@ -216,20 +223,21 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
     {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Add a rack',
-      description: 'Adds a rack cabinet (rackCode from dcsc_rack_get) to a workspace, optionally moving a non-rack configuration into it (Add Container), and returns the DCSC-validated layout.',
+      description: 'Adds a rack cabinet (rackCode from dcsc_rack_get), optionally with contents (Add Container).',
       inputSchema: {
         session: z.string().describe('Workspace or configuration handle.'),
-        rackCode: z.string().describe('Rack product code, e.g. "7D6DCTO1WW".'),
-        configuration: z.string().optional().describe('Non-rack configuration to move into the new rack.'),
+        rackCode: z.string().describe('E.g. "7D6DCTO1WW".'),
+        contents: z.array(z.object({ configuration: z.string(), uPosition: z.number().int().min(1).max(60).optional() })).optional(),
         expectedRevision: workspaceRevision,
       },
     },
     async (args) =>
       guard(async () => {
         const workspaceId = requireWorkspaceOf(service, args.session).id;
-        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision, args.configuration);
+        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision,
+          args.contents?.map(entry => ({ sessionId: entry.configuration, position: entry.uPosition })));
         const workspace = service.sessions.getWorkspace(workspaceId)!;
-        return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace) };
+        return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace), ...quantityWarning(service, args.contents ?? []) };
       }, 'dcsc_rack_add failed'),
   );
 
@@ -239,13 +247,13 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       title: 'Edit rack contents',
       description:
-        'Rack layout edits; quantity copies a whole rack. Returns the validated layout.',
+        'Rack layout edits; quantity copies a whole rack.',
       inputSchema: {
         session: z.string().describe('Workspace handle, or a configuration handle in it.'),
         action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel', 'quantity']),
         configuration: z.string().optional().describe('Item to act on.'),
-        placements: z.array(z.object({ configuration: z.string(), rackId: z.string(), uPosition: z.number().int().min(1).optional() })).optional()
-          .describe('place, move: many in one layout request.'),
+        placements: z.array(z.object({ configuration: z.string(), rackId: z.string(), uPosition: z.number().int().min(1).max(60).optional() })).optional()
+          .describe('place, move: many at once.'),
         rackId: z.string().optional().describe('Target rack (place, move, lock empty U, addHardware, changeModel, quantity).'),
         quantity: z.number().int().min(1).max(MAX_RACK_QUANTITY).optional().describe('Total racks.'),
         productCode: z.string().optional().describe('addHardware: CTO code.'),
@@ -277,11 +285,8 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
           placements: args.placements.map(entry => ({ rackId: entry.rackId, sessionId: entry.configuration,
             ...(entry.uPosition !== undefined ? { position: entry.uPosition } : {}) })),
           expectedRevision: args.expectedRevision, ctx });
-        const multiples = args.placements.filter(entry => (service.sessions.get(entry.configuration)?.raw.quantity ?? 1) > 1)
-          .map(entry => entry.configuration);
-        return layoutResult(layout, { placed: args.placements.length, ...(args.action === 'place' && multiples.length ? { quantityWarning:
-          `${multiples.join(', ')} have quantity above 1, but placement added ONE item each to the rack. ` +
-          'Use action clone with a count and place each copy to model the real cabinet.' } : {}) });
+        return layoutResult(layout, { placed: args.placements.length,
+          ...(args.action === 'place' ? quantityWarning(service, args.placements) : {}) });
       }
       if (args.placements) throw new Error('placements applies to actions place and move only.');
       switch (args.action) {
