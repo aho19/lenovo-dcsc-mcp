@@ -28,6 +28,8 @@ export function shortDesc(text: string, max = 90): string {
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
 
+export const readableRuleText = (text: string): string => shortDesc(cleanRuleText(text), Infinity);
+
 function round(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -117,8 +119,6 @@ export function projectConfigurationErrors(index: ConfigIndex): ConfigurationErr
     .filter((ref) => (ref.section.errors ?? []).length > 0)
     .map((ref) => ({ tab: ref.tab, subTab: ref.subTab, section: ref.title, errors: ref.section.errors! }));
 }
-
-export const readableRuleText = (text: string): string => shortDesc(cleanRuleText(text), Infinity);
 
 export interface RuleErrorSummary {
   section: string;
