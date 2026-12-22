@@ -645,6 +645,10 @@ export async function setQuantity(rt: Runtime, session: ConfigSession, quantity:
     if (managedStorageComponentIds(workspace.serverState).has(draft.configurationId) && quantity !== 1) {
       throw new Error('Managed storage templates retain quantity one. Add or remove physical storage network placements to change installed quantities.');
     }
+    if (quantity !== 1 && workspace.rackArea.some(rack => rack.id === draft.configurationId)) {
+      throw new Error('This configuration is a placed rack. Its quantity is the number of identical racks, contents included: ' +
+        'use dcsc_rack_edit with action "quantity", rackId and quantity, which the Summary, Quote and XML export follow.');
+    }
     const group = linkedGroup(workspace, draft.configurationId);
     if (group.linked && quantity !== 1) {
       throw new Error('Linked physical clones each have quantity one. Use dcsc_rack_edit with action "clone" and placement "same-rack" to add physical instances, or close an unwanted clone configuration.');

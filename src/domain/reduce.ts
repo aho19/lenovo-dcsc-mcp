@@ -27,6 +27,7 @@ import { createCloneDependencyColor, projectCloneDependency } from './cloneDepen
 import { physicalIds } from './workspaceReferences.js';
 import { cloneConfigurationRaw } from './configurationIdentity.js';
 import { projectChassisManufacturing } from './chassisManufacturing.js';
+import { cloneRackMapping } from './rackQuantity.js';
 import {
   cloneColorMembers,
   exactStorageAliasRoot,
@@ -960,7 +961,6 @@ export function buildExportData(opts: {
     const state = ws.serverState ?? {};
     assertCurrentConnectionGraph(state);
     const floor = buildFloorState(ws);
-    const stateWorkspace = (state.workspace ?? {}) as Record<string, unknown>;
     const stateNetwork = (state.networkingInformation ?? {}) as Record<string, unknown>;
     // This is a live-request field, not part of the website export network envelope.
     const { autoConnectSettings: _requestSettings, ...exportNetwork } = stateNetwork;
@@ -1142,7 +1142,7 @@ export function buildExportData(opts: {
         rackArea: localRackArea,
         nonRackArea,
         floorItems: floor.items,
-        cloneRackMapping: stateWorkspace.cloneRackMapping ?? {},
+        cloneRackMapping: cloneRackMapping(ws),
       },
       configurations: exportConfigs,
       crnId: '',

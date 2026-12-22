@@ -6,6 +6,7 @@ import { projectJsonPage } from './pagedJson.js';
 import { storageConnectionNetworkSource, storageComponentQuantities, storagePhysicalTemplateIds } from '../domain/storagePreferences.js';
 import { storagePhysicalConfigurations } from '../domain/storagePhysicalState.js';
 import { configurationListPrice } from '../domain/pricing.js';
+import { rackQuantities, rackQuantityMultipliers } from '../domain/rackQuantity.js';
 import { physicalIds } from '../domain/workspaceReferences.js';
 import { isObject } from '../util/coerce.js';
 import { jsonBytes } from '../util/jsonBytes.js';
@@ -193,9 +194,11 @@ export function workspaceDetailSource(workspace: WorkspaceSession): Record<strin
 
   const storageQuantities = storageComponentQuantities(workspace);
   const storageAliases = storagePhysicalTemplateIds(workspace);
+  const rackMultipliers = rackQuantityMultipliers(workspace);
   const configurations = [...workspace.configurations.values()].map(session => {
     const managedTemplate = storageQuantities.has(session.configurationId);
-    const quantity = storageQuantities.get(session.configurationId) ?? session.raw.quantity ?? 1;
+    const rackQuantity = rackMultipliers.get(session.configurationId);
+    const quantity = (storageQuantities.get(session.configurationId) ?? session.raw.quantity ?? 1) * (rackQuantity ?? 1);
     const physical = managedTemplate ? storagePhysicalConfigurations(workspace, session.configurationId, session.raw) : [];
     const prices = physical.length ? physical.map(instance => configurationListPrice(instance.raw)) : [configurationListPrice(session.raw)];
     const priceAvailable = prices.every(price => price !== null);
@@ -209,6 +212,7 @@ export function workspaceDetailSource(workspace: WorkspaceSession): Record<strin
       description: session.product.description,
       quantity,
       ...(managedTemplate ? { configurationQuantity: session.raw.quantity ?? 1, managedStorageTemplate: true } : {}),
+      ...(rackQuantity ? { rackQuantity } : {}),
       ...(physical.length ? { physicalInstances: physical.map(instance => ({ physicalId: instance.physicalId,
         unitPrice: configurationListPrice(instance.raw), configuration: structuredClone(instance.raw) })) } : {}),
       unitPrice,
@@ -219,8 +223,10 @@ export function workspaceDetailSource(workspace: WorkspaceSession): Record<strin
     };
   });
 
+  const quantities = rackQuantities(workspace);
   const racks = workspace.rackSummaries.map(rack => ({
     rackId: rack.id,
+    quantity: quantities.get(rack.id) ?? 1,
     code: rack.code,
     description: rack.description,
     sizeU: rack.sizeU,
