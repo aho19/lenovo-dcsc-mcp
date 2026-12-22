@@ -171,7 +171,7 @@ async function searchSoftware(rt: Runtime, args: SearchVariant<'software'>) {
   });
 }
 
-const NO_PRODUCT_HINT = 'No product name or code matches. For a component such as a GPU or drive, use kind parts, or view options on a launched product.';
+const NO_PRODUCT_HINT = 'No product name or code matches in this solution mode. For a component such as a GPU or drive, use kind parts, or view options on a launched product.';
 const PARTIAL_PRODUCT_HINT = 'No product matches every search term. These match only some of them.';
 
 async function searchProducts(rt: Runtime, args: SearchVariant<'products'>) {

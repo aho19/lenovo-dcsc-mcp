@@ -142,6 +142,10 @@ export function searchCatalogPage(
   const needle = opts.query.trim().toLowerCase().replace(GLUED_GENERATION, '$1 $2');
   const tokens = needle.split(/\s+/).filter(Boolean);
   const models = tokens.filter((token) => MODEL_TERM.test(token));
+  const isExactModel = (entry: CatalogEntry) => {
+    const words = entry.haystack.split(/[^a-z0-9]+/);
+    return models.every((model) => words.includes(model));
+  };
 
   let scored: Array<{ entry: CatalogEntry; score: number; complete: boolean }> = [];
 
@@ -163,7 +167,7 @@ export function searchCatalogPage(
       }
       if (matched === 0 && score === 0) continue;
       score += (matched / tokens.length) * 100;
-      complete ||= matched === tokens.length;
+      complete ||= matched === tokens.length && isExactModel(entry);
       // Prefer a contiguous phrase match over scattered tokens.
       if (entry.haystack.includes(needle)) score += 50;
     }

@@ -50,6 +50,7 @@ describe('model names', () => {
 
   it('never offers another model, and says when only some terms match', () => {
     expect(search('SR950 V3')).toEqual({ found: [], matchedAllTerms: false });
+    expect(search('SR680 V3')).toEqual({ found: ['ThinkSystem SR680a V3'], matchedAllTerms: false });
     expect(search('SR650 storage')).toEqual({ found: ['ThinkSystem SR650 V4', 'ThinkSystem SR650 V3'], matchedAllTerms: false });
   });
 });
