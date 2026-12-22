@@ -20,6 +20,7 @@ import { managedStorageComponentIds, storagePhysicalTemplateIds } from '../domai
 import { projectConnectionGraph } from '../domain/cabling.js';
 import { detachPhysicalItem, physicalIds, removeWorkspaceReferences } from '../domain/workspaceReferences.js';
 import { buildFloorState } from '../domain/floorWire.js';
+import { MAX_RACK_QUANTITY, newRackCloneId, RACK_CLONES_KEY, rackQuantities, readRackClones, refreshCloneItems, withRackQuantity } from '../domain/rackQuantity.js';
 import { stageRackItemLock, stageRackSpaceLock } from '../domain/rackLocks.js';
 import { applyFloorPreference, layoutToggleOverrides, colourRackItem, placeRackOnFloor, type FloorPlacementResult, type FloorPreferenceChange } from '../domain/floor.js';
 import {
@@ -282,6 +283,10 @@ export async function changeRackModel(rt: Runtime, sessionHandle: string,
       const replacement = buildRackObject(envelope, prepared.configurationId, current['rackItems'] as RackObject[] | undefined);
       for (const [id, session] of draft.configurations) if (session.configurationId === opts.rackId) draft.configurations.delete(id);
       draft.floorItems = draft.floorItems.map(item => item.rackId === opts.rackId ? { ...item, rackId: prepared.configurationId } : item);
+      const clones = readRackClones(draft);
+      if (clones.some(clone => clone.sourceId === opts.rackId)) {
+        draft.serverState[RACK_CLONES_KEY] = clones.map(clone => clone.sourceId === opts.rackId ? { ...clone, sourceId: prepared.configurationId } : clone);
+      }
       draft.powerSelections = draft.powerSelections.filter(selection => selection.rackId !== opts.rackId);
       result = await syncLayout(rt, draft, draft.rackArea.map(candidate => candidate['id'] === opts.rackId ? replacement : candidate), opts.ctx);
     },
@@ -1100,4 +1105,32 @@ export async function configurePdu(rt: Runtime, sessionHandle: string,
     },
   };
   });
+}
+
+/**
+ * The Summary 'Quantity' input on a rack line: N identical racks with the same contents.
+ *
+ * The website sends no quantity to DCSC; it adds N-1 clone racks to the floor grid and
+ * cloneRackMapping, and export_zip expands them into N copies of the rack's product lines.
+ * See domain/rackQuantity.ts for the captured contract.
+ */
+export async function setRackQuantity(rt: Runtime, sessionHandle: string,
+  opts: { rackId: string; quantity: number; expectedRevision?: number | undefined }) {
+  if (!Number.isInteger(opts.quantity) || opts.quantity < 1 || opts.quantity > MAX_RACK_QUANTITY) {
+    throw new Error(`Rack quantity must be an integer from 1 to ${MAX_RACK_QUANTITY}.`);
+  }
+  await rt.sessions.transact(workspaceId(rt, sessionHandle), { expectedRevision: opts.expectedRevision }, (workspace) => {
+    const rack = workspace.rackArea.find(candidate => candidate.id === opts.rackId);
+    if (!rack) {
+      const placed = workspace.rackArea.find(candidate => physicalIds(candidate).has(opts.rackId));
+      throw new Error(placed ? `${opts.rackId} is an item in rack ${String(placed.id)}. Pass the rack's id as rackId.`
+        : `Rack ${opts.rackId} not found in this workspace.`);
+    }
+    const newCloneId = () => newRackCloneId(workspace.locale.country);
+    const clones = withRackQuantity(workspace, opts.rackId, opts.quantity, newCloneId);
+    workspace.serverState[RACK_CLONES_KEY] = refreshCloneItems(workspace, clones, newCloneId);
+    workspace.serverState.floorInformation = buildFloorState(workspace).information;
+  });
+  const workspace = rt.sessions.getWorkspace(workspaceId(rt, sessionHandle))!;
+  return { workspace, quantity: rackQuantities(workspace).get(opts.rackId) ?? 1 };
 }

@@ -4,6 +4,8 @@ import { fetchRackCabinets } from '../domain/rack.js';
 import { z } from 'zod';
 
 import { configurationListPrice } from '../domain/pricing.js';
+import { MAX_RACK_QUANTITY, rackQuantities } from '../domain/rackQuantity.js';
+import { physicalIds } from '../domain/workspaceReferences.js';
 import type { LayoutResult } from '../domain/rack.js';
 import { projectCatalogPage } from '../model/catalogPage.js';
 import { projectSummary } from '../model/project.js';
@@ -21,6 +23,23 @@ import { PAGE_BYTE_BUDGET } from '../config/constants.js';
  * Everything here is DCSC's verdict, not ours — in particular `unplaced` and
  * `errors`, which are how the server says a placement was refused.
  */
+/** One rack group: the rack, what it holds, and the list price of one and of all copies. */
+function rackQuantityResult(workspace: WorkspaceSession, rackId: string, quantity: number): Record<string, unknown> {
+  const rack = workspace.rackArea.find(candidate => candidate.id === rackId)!;
+  const ids = physicalIds(rack);
+  const members = [...workspace.configurations.values()].filter(session => ids.has(session.configurationId));
+  const prices = members.map(session => configurationListPrice(session.raw));
+  const priceAvailable = prices.every(price => price !== null);
+  const unitPrice = Math.round(prices.reduce<number>((sum, price) => sum + (price ?? 0), 0) * 100) / 100;
+  return {
+    rackId, code: rack.code, quantity, configurationsPerRack: members.length,
+    rackUnitListPrice: priceAvailable ? unitPrice : null,
+    rackGroupListPrice: priceAvailable ? Math.round(unitPrice * quantity * 100) / 100 : null,
+    priceAvailable, currency: workspace.locale.currency, priceType: 'LIST',
+    note: 'The copies are floor-grid clones of this rack, as on the website: they follow its contents and appear in the Summary, Quote and XML export. Edit the rack itself, not the copies.',
+  };
+}
+
 export function projectLayout(layout: LayoutResult, workspace: WorkspaceSession): Record<string, unknown> {
   const unstable = layout.racks.filter((r) => r.stableStatus && r.stableStatus !== 'PASSED');
   const page = (path: string[]) => ({
@@ -34,8 +53,10 @@ export function projectLayout(layout: LayoutResult, workspace: WorkspaceSession)
       limit: 20,
     },
   });
+  const quantities = rackQuantities(workspace);
   const rackRows = layout.racks.map((r) => ({
     rackId: r.id,
+    ...((quantities.get(r.id) ?? 1) > 1 ? { quantity: quantities.get(r.id) } : {}),
     code: r.code,
     description: r.description,
     sizeU: r.sizeU,
@@ -266,23 +287,24 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       title: 'Edit rack contents',
       description:
-        'Rack layout edits: place, move, unplace, detach, remove, arrange, lock, unlock, clone, copy, addHardware, changeModel. Returns the validated layout.',
+        'Rack layout edits; quantity copies a whole rack. Returns the validated layout.',
       inputSchema: {
         session: z.string().describe('Workspace handle, or a configuration handle in it.'),
-        action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel']),
+        action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel', 'quantity']),
         configuration: z.string().optional().describe('Item to act on.'),
         placements: z.array(z.object({ configuration: z.string(), rackId: z.string(), uPosition: z.number().int().min(1).optional() })).optional()
-          .describe('place, move: a batch in one layout round trip.'),
-        rackId: z.string().optional().describe('Target rack (place, move, lock an empty U, addHardware, changeModel).'),
+          .describe('place, move: many in one layout request.'),
+        rackId: z.string().optional().describe('Target rack (place, move, lock empty U, addHardware, changeModel, quantity).'),
+        quantity: z.number().int().min(1).max(MAX_RACK_QUANTITY).optional().describe('Total racks.'),
         productCode: z.string().optional().describe('addHardware: CTO code.'),
         rackCode: z.string().optional().describe('changeModel: new rack product code.'),
-        uPosition: z.number().int().min(1).max(60).optional().describe('place, move: start U, omit to let DCSC choose. lock: empty U.'),
+        uPosition: z.number().int().min(1).max(60).optional().describe('place, move: start U (omit: DCSC chooses). lock: empty U.'),
         chassisId: z.string().optional().describe('place: chassis to copy a loose node into.'),
         itemId: z.string().optional().describe('lock, unlock: physical item id.'),
         contents: z.enum(['unplace', 'delete']).optional().default('unplace').describe('remove: fate of contents.'),
         count: z.number().int().min(1).max(32).optional().default(1).describe('clone: additional copies.'),
         placement: z.enum(['none', 'same-rack']).optional().describe('clone: same-rack = Clone Multiple.'),
-        labelPrefix: z.string().optional().describe('clone: name prefix for the copies.'),
+        labelPrefix: z.string().optional().describe('clone: copy name prefix.'),
         expectedRevision: workspaceRevision,
       },
     },
@@ -329,6 +351,12 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
             sessionId: need(args.configuration, 'configuration'), position: args.uPosition,
             expectedRevision: args.expectedRevision, ctx });
           return layoutResult(layout);
+        }
+        case 'quantity': {
+          if (args.quantity === undefined) throw new Error('quantity is required for action quantity.');
+          const rackId = need(args.rackId, 'rackId');
+          const result = await service.setRackQuantity(workspace.id, { rackId, quantity: args.quantity, expectedRevision: args.expectedRevision });
+          return { ...writeHeader(service, args.session), ...rackQuantityResult(result.workspace, rackId, result.quantity) };
         }
         case 'addHardware':
           return layoutResult(await service.addHardware(workspace.id, { rackId: need(args.rackId, 'rackId'),
