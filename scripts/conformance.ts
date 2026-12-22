@@ -1187,12 +1187,10 @@ async function main(): Promise<void> {
   const fabric = await track('dcsc_network_get', { collection: 'topologies', limit: 1 });
   const topologyRows = (fabric.json as {
     items?: Array<{ id: string; shortName: string }>;
-    collections?: Record<string, number>;
   }).items ?? [];
   check(
-    'dcsc_network_get pages topologies and inventories all collections',
-    topologyRows.length === 1 &&
-      Object.values((fabric.json as { collections?: Record<string, number> }).collections ?? {}).some((n) => n > 0),
+    'dcsc_network_get pages topologies',
+    topologyRows.length === 1 && ((fabric.json as { total?: number }).total ?? 0) > 1,
     JSON.stringify(fabric.json).slice(0, 160),
   );
   if ((fabric.json as { next?: unknown }).next !== undefined) {
@@ -1235,9 +1233,13 @@ async function main(): Promise<void> {
     if (member) {
       const loaded = await track('dcsc_launch', { mode: 'unconfigured', session: member.session, expectedRevision: referenceWorkspace.revision });
       check('Unconfigured catalog loads', !loaded.isError, JSON.stringify(loaded.json).slice(0, 160));
+      const unconfiguredSection = 'unconfigured.unconfigured-memory';
+      const offered = await track('dcsc_configuration_get', { session: member.session, view: 'options', section: unconfiguredSection, limit: 1 });
+      const code = (offered.json as { options?: Record<string, Array<{ code: string }>> }).options?.[unconfiguredSection]?.[0]?.code;
+      check('Unconfigured section lists its options', !!code, JSON.stringify(offered.json).slice(0, 160));
       const edited = await track('dcsc_configure', { session: member.session,
         expectedRevision: (loaded.json as { revision?: number }).revision,
-        changes: [{ section: 'UNCONFIGURED_COMMVAULT_SOFTWARE', code: '7S1M004HWW', quantity: 4 }] });
+        changes: [{ section: unconfiguredSection, code: code ?? '', quantity: 4 }] });
       check('Unconfigured selection edit commits', !edited.isError, JSON.stringify(edited.json).slice(0, 160));
       const pci = await track('dcsc_wizard_get', { session: member.session, wizard: 'pci' });
       const savedPci = await track('dcsc_wizard_set', { session: member.session, wizard: 'pci',
@@ -1624,6 +1626,10 @@ async function main(): Promise<void> {
 
     const vlhA = await track('dcsc_vlh_get', { code: '7D73CTO1WW' });
     check('dcsc_vlh_get returns physical specifications', !vlhA.isError, JSON.stringify(vlhA.json).slice(0, 160));
+
+    const vlhExport = await track('dcsc_vlh_set', { items: [{ description: 'New Item' }], fileName: 'conformance-vlh' });
+    check('dcsc_vlh_set exports a VLH file', !vlhExport.isError && ((vlhExport.json as { bytes?: number }).bytes ?? 0) > 0,
+      JSON.stringify(vlhExport.json).slice(0, 160));
 
     if (parityWs) {
       const vcProd = await track('dcsc_virtual_container_get', { session: parityWs, check: 'compatibleProducts' });

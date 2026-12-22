@@ -157,7 +157,7 @@ async function main(): Promise<void> {
   if (changedResult.priceChange === 0) console.log('   WARNING: price did not move');
 
   // 10. export
-  const exported = await call('dcsc_export', { session, fileName: 'mcp-e2e' });
+  const exported = await call('dcsc_export', { kind: 'reports', session, fileName: 'mcp-e2e' });
   const e = exported.json as {
     zipPath: string;
     bytes: number;
