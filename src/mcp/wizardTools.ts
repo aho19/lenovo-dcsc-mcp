@@ -38,15 +38,17 @@ export function registerWizardTools(server: McpServer, service: DcscService): vo
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     title: 'Change the PCI or storage wizard',
     description:
-      'pci: select optionId, or a riser rowId with enabled and/or slotCodes. storage: select optionId, clear it with null, or set one component with feature. Use choices from dcsc_wizard_get; linked copies update together.',
+      'pci: select optionId, with all riser row changes in one call. storage: select optionId, clear it with null, or set one component with feature. Use choices from dcsc_wizard_get; linked copies update together.',
     inputSchema: {
       session: z.string(),
       wizard: z.enum(WIZARDS),
       expectedRevision: z.number().int().min(1),
       optionId: z.string().min(1).nullable().describe('Wizard option (configId). Null clears the storage option.'),
-      rowId: z.string().optional().describe('pci: adapter row (adapterSlots[].lineNumber).'),
-      enabled: z.boolean().optional().describe('pci: set true when choosing slots on an unchecked row.'),
-      slotCodes: z.array(z.string().min(1)).min(1).max(32).optional().describe('pci: optional slot codes.'),
+      rows: z.array(z.object({
+        rowId: z.string().describe('adapterSlots[].lineNumber'),
+        enabled: z.boolean().optional().describe('Set true to use an unchecked row.'),
+        slotCodes: z.array(z.string().min(1)).min(1).max(32).optional(),
+      }).strict()).min(1).max(32).optional().describe('pci: riser changes, in order.'),
       feature: z.object({ groupIndex: z.number().int().min(0), code: z.string().min(1), quantity: z.number().int().min(0) })
         .optional().describe('storage: component edit in the active option.'),
     },
@@ -54,16 +56,11 @@ export function registerWizardTools(server: McpServer, service: DcscService): vo
     if (args.wizard === 'pci') {
       if (args.optionId === null) throw new Error('optionId is required for the pci wizard.');
       if (args.feature !== undefined) throw new Error('feature applies to the storage wizard only.');
-      const report = await service.setPciWizard(args.session, { optionId: args.optionId,
-        ...(args.rowId !== undefined ? { rowId: args.rowId } : {}),
-        ...(args.enabled !== undefined ? { enabled: args.enabled } : {}),
-        ...(args.slotCodes !== undefined ? { slotCodes: args.slotCodes } : {}) }, args.expectedRevision, service.newCtx());
+      const report = await service.setPciWizard(args.session, { optionId: args.optionId, rows: args.rows }, args.expectedRevision, service.newCtx());
       return { ...writeHeader(service, args.session), configurationRevision: report.configurationRevision,
         affectedConfigurationCount: report.affectedConfigurationIds.length };
     }
-    if (args.rowId !== undefined || args.enabled !== undefined || args.slotCodes !== undefined) {
-      throw new Error('rowId, enabled and slotCodes apply to the pci wizard only.');
-    }
+    if (args.rows !== undefined) throw new Error('rows applies to the pci wizard only.');
     const report = await service.setStorageWizard(args.session, { optionId: args.optionId,
       ...(args.feature ? { feature: args.feature } : {}) }, args.expectedRevision, service.newCtx());
     const active = report.options.find(option => option['activate'] === true);
