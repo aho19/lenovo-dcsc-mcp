@@ -271,7 +271,9 @@ function hierarchyId(item: Obj): string {
 }
 
 function uniqueByIdentity(entries: Obj[], id: string, label: string): Obj {
-  const matches = entries.filter((entry) => entry['id'] === id || entry['sourceId'] === id);
+  // Rack-quantity clone cells share the original's sourceId; the original is the cell with its own id.
+  const exact = entries.filter((entry) => entry['id'] === id);
+  const matches = exact.length > 0 ? exact : entries.filter((entry) => entry['sourceId'] === id);
   if (matches.length !== 1) {
     throw new Error(`Imported ${label} ${id} has ${matches.length === 0 ? 'no' : 'ambiguous'} placement metadata.`);
   }

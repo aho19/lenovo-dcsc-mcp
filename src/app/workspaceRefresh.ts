@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import {
   planNativeManualCableSelection,
   assertNativeConnectionsRetained,
@@ -38,6 +40,7 @@ import {
 import { physicalIds } from '../domain/workspaceReferences.js';
 import { layoutToggleOverrides } from '../domain/floor.js';
 import { buildFloorState } from '../domain/floorWire.js';
+import { cloneRackMapping, newRackCloneId, RACK_CLONES_KEY, readRackClones, refreshCloneItems } from '../domain/rackQuantity.js';
 import { workspaceHardwareMode } from '../domain/workspaceWire.js';
 import { buildSwitchCalculationRequest, parseSwitchCalculationResponse, buildGeneratedSwitch } from '../domain/switchProvisioning.js';
 import { projectRackFiller, repriceRackFillers } from '../domain/rackFiller.js';
@@ -198,7 +201,7 @@ export function workspaceNetworkState(ws: WorkspaceSession): Record<string, unkn
   const networking = (state.networkingInformation ?? {}) as Record<string, unknown>;
   const retained: Record<string, unknown> = {
     controllerExpansionMap: {}, clusterPreference: [], powerPreference: [], storageConnectionNetworks: [],
-    cloneRackMapping: {}, connections: [], autoConnectSettings: {}, switchMap: [],
+    connections: [], autoConnectSettings: {}, switchMap: [],
     virtualContainerIdMapping: {}, virtualContainerRule2ConfigMapping: {},
     virtualContainerInvalidRuleIdMapping: {}, vlhItems: [],
     cloneDependency: Object.fromEntries([...ws.configurations.values()].map((session) => [session.configurationId, [session.configurationId]])),
@@ -210,6 +213,7 @@ export function workspaceNetworkState(ws: WorkspaceSession): Record<string, unkn
   if (state.storageConnectionNetworks === undefined && networking.storageNetworks !== undefined) {
     retained.storageConnectionNetworks = structuredClone(networking.storageNetworks);
   }
+  retained.cloneRackMapping = cloneRackMapping(ws);
   retained.connections = readConnectionGraph(state);
   retained.switchMap = readSwitchMap(state);
   retained.autoConnectSettings = readAutoConnectSettings(state);
@@ -434,6 +438,15 @@ export function refreshRackMetadata(ws: WorkspaceSession, refreshFeatures = fals
     return session && usesCtoWire(session.mode)
       ? projectRackFiller(rack, { ...session.raw, id: session.configurationId }).rack : rack;
   });
+  refreshRackQuantityClones(ws);
+}
+
+/** Keeps rack-quantity clones in step with their source racks: dropped with the rack, one clone id per item. */
+export function refreshRackQuantityClones(ws: WorkspaceSession): void {
+  const stored = ws.serverState[RACK_CLONES_KEY];
+  if (!Array.isArray(stored) || stored.length === 0) return;
+  const refreshed = refreshCloneItems(ws, readRackClones(ws), () => newRackCloneId(ws.locale.country));
+  if (!isDeepStrictEqual(refreshed, stored)) ws.serverState[RACK_CLONES_KEY] = refreshed;
 }
 
 export function acceptDerivedWorkspaceConfigurations(ws: WorkspaceSession, response: unknown): void {

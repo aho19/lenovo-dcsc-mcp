@@ -19,7 +19,7 @@ function setup() {
   const session = service.sessions.create({ locale: service.locale, solution, mode: 'cto', raw,
     configurationId: 'US__node', reduced: reduceConfiguration(raw, 'US__node'), primed: true });
   const workspace = service.sessions.getWorkspace(session.workspaceId)!;
-  workspace.rackArea = [{ id: session.configurationId, code: 'NODE', type: 'rack', size: 42, rackItems: [] }];
+  workspace.rackArea = [{ id: 'US__rack', code: 'NODE', type: 'rack', size: 42, rackItems: [] }];
   const handlers = new Map<string, Handler>();
   const schemas = new Map<string, Record<string, unknown>>();
   registerTools({ registerTool(name: string, config: { inputSchema: Record<string, unknown> }, handler: Handler) {
@@ -105,12 +105,12 @@ describe('mutating tool revision contracts', () => {
     ['dcsc_undo', { scope: 'configuration' }],
     ['dcsc_session_close', {}],
     ['dcsc_rack_add', { rackCode: 'NODE' }],
-    ['dcsc_rack_edit', { action: 'place', rackId: 'US__node', configuration: 'missing' }],
+    ['dcsc_rack_edit', { action: 'place', rackId: 'US__rack', configuration: 'missing' }],
     ['dcsc_auto_connect', {}],
     ['dcsc_cabling_set', { changes: [{ action: 'edit', connectionId: 'connection_00000000000000000000', cablePart: 'X' }] }],
-    ['dcsc_floor_set', { change: { kind: 'place', rackId: 'US__node', x: 0, y: 0 } }],
+    ['dcsc_floor_set', { change: { kind: 'place', rackId: 'US__rack', x: 0, y: 0 } }],
     ['dcsc_rack_edit', { action: 'clone', count: 1 }],
-    ['dcsc_pdu_set', { rackId: 'US__node', pduCode: 'PDU', quantity: 1 }],
+    ['dcsc_pdu_set', { rackId: 'US__rack', pduCode: 'PDU', quantity: 1 }],
     ['dcsc_network_set', { change: { kind: 'nodeRole', role: 'Compute' } }],
   ])('%s rejects stale revisions before changing state', async (name, args) => {
     const { service, session, workspace, handlers, schemas, send } = setup();
@@ -128,7 +128,7 @@ describe('mutating tool revision contracts', () => {
     ['dcsc_configure', { salesQuantity: 2 }, { salesQuantity: 3 }],
     ['dcsc_rack_edit', { action: 'clone', count: 1 }, { action: 'clone', count: 2 }],
     ['dcsc_network_set', { change: { kind: 'nodeRole', role: 'Compute' } }, { change: { kind: 'nodeRole', role: 'Storage' } }],
-    ['dcsc_floor_set', { change: { kind: 'place', rackId: 'US__node', x: 0, y: 0 } }, { change: { kind: 'place', rackId: 'US__node', x: 1, y: 0 } }],
+    ['dcsc_floor_set', { change: { kind: 'place', rackId: 'US__rack', x: 0, y: 0 } }, { change: { kind: 'place', rackId: 'US__rack', x: 1, y: 0 } }],
   ])('%s commits exactly once for concurrent calls at the same revision', async (name, first, second) => {
     const { session, workspace, handlers } = setup();
     const handler = handlers.get(name)!;
@@ -144,7 +144,7 @@ describe('mutating tool revision contracts', () => {
     expect(session.revision).toBe(1);
     expect(workspace.revision).toBe(2);
     const result = await handlers.get('dcsc_rack_edit')!({ session: session.id, action: 'place',
-      rackId: 'US__node', configuration: session.id, expectedRevision: 1 });
+      rackId: 'US__rack', configuration: session.id, expectedRevision: 1 });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(json(result))).toMatch(/workspace/);
     expect(send).not.toHaveBeenCalled();

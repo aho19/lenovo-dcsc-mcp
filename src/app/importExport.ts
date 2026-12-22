@@ -33,6 +33,7 @@ import {
 import { applyLogicalGroups, type LogicalGroup } from '../domain/exportGroups.js';
 import { prepareImportFile } from '../domain/importFile.js';
 import { hydrateImportedLayout, mergeImportedState } from '../domain/importLayout.js';
+import { importedRackClones, RACK_CLONES_KEY, readRackClones } from '../domain/rackQuantity.js';
 import { parseStandaloneImportResponse } from '../domain/importStandalone.js';
 import { readConnectionGraph, projectConnectionGraph } from '../domain/cabling.js';
 import { renderRackImage } from '../domain/rackImage.js';
@@ -351,6 +352,8 @@ async function acceptImportPayload(rt: Runtime, raw: unknown, opts: {
         workspace.integrityWarnings.push(...standalone.diagnostics.warnings);
       }
       await hydrateImportedLayout(rt.http, { ...ctx, locale: workspace.locale, solution }, workspace, payload);
+      const rackClones = importedRackClones(payload as Record<string, unknown>, new Set(workspace.rackArea.map(rack => String(rack.id))));
+      if (rackClones.length > 0) workspace.serverState[RACK_CLONES_KEY] = [...readRackClones(workspace), ...rackClones];
       const breakoutPlans = restoredBreakouts ? planSavedBreakouts(workspace) : new Map<string, BreakoutPlan>();
       if (workspace.rackArea.length > 0 || workspace.nonRackArea.length > 0) {
         await syncLayout(rt, workspace, workspace.rackArea, ctx, { preserveImportedManualCables: true });
