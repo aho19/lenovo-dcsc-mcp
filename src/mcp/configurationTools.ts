@@ -31,7 +31,7 @@ import { requireSession, writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 
 const MAX_REPORTED_RULE_ERRORS = 5;
-const DROPPED_PARTS = 'DCSC removed priced parts to satisfy its rules. To keep one, send it again together with this change in one call.';
+const DROPPED_PARTS = 'DCSC removed priced parts to satisfy its rules. Add back any the user needs in the next call.';
 const MAX_LOOKUPS = 8;
 
 /** One text, or several to look up in the same call. */
