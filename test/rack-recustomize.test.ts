@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
-  buildRackRecustomizePlan,
+  buildRackRecustomizeBody,
   parseRackRecustomizeResult,
 } from '../src/domain/rackRecustomize.js';
 import { buildAutoDeriveRequest, buildExportData, reduceConfiguration } from '../src/domain/reduce.js';
@@ -86,7 +86,7 @@ describe('rack recustomization contract', () => {
     const rack = [...ws.configurations.values()][0]!;
     rack.raw = { ...captured.configuration, id: RACK_ID, totalPrice: 100 };
     const before = structuredClone(ws);
-    const bodies = [buildRackRecustomizePlan(ws, RACK_ID).body,
+    const bodies = [buildRackRecustomizeBody(ws, RACK_ID),
       buildAutoDeriveRequest(ws, { validationMode: 'guided' })];
     for (const body of bodies) {
       const target = (body.configurations as Array<Record<string, unknown>>).find(item => item.id === RACK_ID)!;
@@ -108,32 +108,28 @@ describe('rack recustomization contract', () => {
 
   it('sends the complete workspace context while customizing only the chosen rack', () => {
     const ws = workspace();
-    const plan = buildRackRecustomizePlan(ws, RACK_ID);
+    const body = buildRackRecustomizeBody(ws, RACK_ID);
     const expected = fixture['request'] as Record<string, unknown>;
-    const status = plan.body['statusRelatedResult'] as Record<string, unknown>;
-    const configurations = plan.body['configurations'] as Array<Record<string, unknown>>;
-    const workspaceInformation = plan.body['workspaceInformation'] as Record<string, unknown>;
+    const status = body['statusRelatedResult'] as Record<string, unknown>;
+    const configurations = body['configurations'] as Array<Record<string, unknown>>;
+    const workspaceInformation = body['workspaceInformation'] as Record<string, unknown>;
 
-    expect(plan).toMatchObject({
-      endpoint: 'rack_recustomize', method: 'POST', path: '/ctos/autoDerive',
-      query: { entranceFlag: 'customize', guideMode: true },
-    });
     expect(configurations.map((item) => item['id'])).toEqual(expected['configurationIds']);
-    expect(plan.body['customizingIds']).toEqual(expected['customizingIds']);
+    expect(body['customizingIds']).toEqual(expected['customizingIds']);
     expect(status['autoDerivedConfigurationIds']).toEqual(expected['statusAutoDerivedConfigurationIds']);
     expect(workspaceInformation['rackData']).toHaveLength(expected['rackCount'] as number);
     expect(workspaceInformation['nonRackData']).toHaveLength(expected['nonRackCount'] as number);
   });
 
-  it('returns the complete matching replacement and preserves response metadata separately', () => {
+  it('returns a detached copy of the complete matching replacement', () => {
     const response = fixture['response'] as Record<string, unknown>;
     const raw = {
       ...(response['metadata'] as Record<string, unknown>),
       configurations: [(response['configuration'] as Record<string, unknown>)],
     };
-    const parsed = parseRackRecustomizeResult(raw, RACK_ID);
+    const configuration = parseRackRecustomizeResult(raw, RACK_ID);
 
-    expect(parsed.configuration).toMatchObject({
+    expect(configuration).toMatchObject({
       id: RACK_ID,
       totalPrice: 12_706.51,
       unSelectableCharacters: [{
@@ -144,24 +140,22 @@ describe('rack recustomization contract', () => {
         ],
       }],
     });
-    expect(parsed.responseState).toEqual(response['metadata']);
-    expect(parsed.responseState).not.toHaveProperty('configurations');
 
     (raw.configurations[0] as Record<string, unknown>)['totalPrice'] = 1;
-    expect(parsed.configuration.totalPrice).toBe(12_706.51);
+    expect(configuration.totalPrice).toBe(12_706.51);
   });
 
   it('takes the rack when DCSC also returns the source of a cloned server', () => {
     expect(parseRackRecustomizeResult({ configurations: [
       { id: RACK_ID, tabs: [], totalPrice: 5 }, { id: SERVER_ID, tabs: [] },
-    ] }, RACK_ID).configuration).toEqual({ id: RACK_ID, tabs: [], totalPrice: 5 });
+    ] }, RACK_ID)).toEqual({ id: RACK_ID, tabs: [], totalPrice: 5 });
   });
 
   it('rejects non-racks, mixed hardware modes and incomplete or mismatched responses', () => {
     const ws = workspace();
-    expect(() => buildRackRecustomizePlan(ws, SERVER_ID)).toThrow(/not an active physical rack/);
+    expect(() => buildRackRecustomizeBody(ws, SERVER_ID)).toThrow(/not an active physical rack/);
     [...ws.configurations.values()][1]!.mode = 'lfo';
-    expect(() => buildRackRecustomizePlan(ws, RACK_ID)).toThrow(/CTO-only/);
+    expect(() => buildRackRecustomizeBody(ws, RACK_ID)).toThrow(/CTO-only/);
 
     expect(() => parseRackRecustomizeResult({}, RACK_ID)).toThrow(/0 times/);
     expect(() => parseRackRecustomizeResult({ configurations: [{ id: SERVER_ID, tabs: [] }] }, RACK_ID)).toThrow(/0 times/);

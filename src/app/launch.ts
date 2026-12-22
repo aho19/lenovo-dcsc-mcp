@@ -18,7 +18,7 @@ import {
   reduceConfiguration,
   type ReducedConfiguration,
 } from '../domain/reduce.js';
-import { withDerivedPlacements, mergeDerivedConfigurations, type RackObject } from '../domain/rack.js';
+import { withDerivedPlacements, type RackObject } from '../domain/rack.js';
 import {
   readStorageConnectionNetworks,
   managedStorageComponentIds,
@@ -27,7 +27,7 @@ import {
 } from '../domain/storagePreferences.js';
 import { invalidateConnectionGraph } from '../domain/cabling.js';
 import { physicalIds, removeWorkspaceReferences } from '../domain/workspaceReferences.js';
-import { buildRackRecustomizePlan, parseRackRecustomizeResult } from '../domain/rackRecustomize.js';
+import { buildRackRecustomizeBody, parseRackRecustomizeResult } from '../domain/rackRecustomize.js';
 import { configIdTargetCodes } from '../domain/configIdFeatures.js';
 import { projectAutoDerivedSelections } from '../domain/autoDerivedSelections.js';
 import { buildLfoHardwareDeriveRequest } from '../domain/lfoWire.js';
@@ -63,7 +63,7 @@ interface LaunchOptions {
   ctx: RequestCtx;
   label?: string | undefined;
   workspaceId?: string | undefined;
-  /** Leave DCSC's recalculation to settleConfigurations. Until it has run, price and selections may still change. */
+  /** Leave DCSC's recalculation to the next layout sync or settleConfigurations. Until it has run, price and selections may still change. */
   postponeRecalculation?: boolean | undefined;
 }
 
@@ -108,21 +108,25 @@ export function launchTree(rt: Runtime, productCode: string, solution: SolutionC
   })).raw as RawConfiguration);
 }
 
-/**
- * Launches a configuration and opens a session within a workspace.
- */
+/** Launches a configuration and opens a session within a workspace. */
 export async function launch(rt: Runtime, opts: LaunchOptions): Promise<ConfigSession> {
+  return (await launchAll(rt, [opts.productCode], opts))[0]!;
+}
+
+/** Launches several products into one workspace, all or none. */
+export async function launchAll(rt: Runtime, productCodes: string[], opts: Omit<LaunchOptions, 'productCode'>): Promise<ConfigSession[]> {
   const workspace = opts.workspaceId ? rt.sessions.getWorkspace(opts.workspaceId) : undefined;
   if (opts.workspaceId && !workspace) throw new Error(`Workspace ${opts.workspaceId} not found`);
   if (opts.expectedRevision !== undefined && !workspace) throw new Error('expectedRevision requires an existing workspace.');
   if (workspace) assertWorkspaceRevision(workspace, opts.expectedRevision);
-  const prepared = await prepareLaunch(rt, { ...opts, ...(workspace ? { workspaceId: workspace.id } : {}) });
-  const result = await rt.sessions.createManyAtomic([prepared], {
+  const prepared = await Promise.all(productCodes.map(productCode =>
+    prepareLaunch(rt, { ...opts, productCode, ...(workspace ? { workspaceId: workspace.id } : {}) })));
+  const result = await rt.sessions.createManyAtomic(prepared, {
     remoteApplied: true,
-    actionHistory: addHistoryFactory(prepared.configurationId),
+    actionHistory: addHistoryFactory(...prepared.map(input => input.configurationId)),
     ...(workspace ? { workspaceHandle: workspace.id, expectedRevision: opts.expectedRevision } : {}),
   });
-  return result.sessions[0]!;
+  return result.sessions;
 }
 
 export async function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<CreateSessionInput> {
@@ -174,7 +178,9 @@ export async function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<C
   const isConfigurable = (raw.tabs ?? []).some(tab => (tab?.subTabs ?? []).some(subTab => (subTab?.sections?.length ?? 0) > 0));
   const canPostpone = opts.postponeRecalculation === true && mode === 'cto';
   let primed = false;
-  if (isConfigurable && canPostpone) raw = { ...raw, awaitsRecalculation: true };
+  const reduce = () => reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode);
+  // DCSC names an unnamed rack by itself in a layout, so give it the name the recalculation would return.
+  if (isConfigurable && canPostpone) raw = { ...raw, name: reduce().name, awaitsRecalculation: true };
   else if (isConfigurable) {
     const derived = await recalculateLaunch(rt, { raw, configurationId, mode, solution, ctx });
     if (derived) {
@@ -195,7 +201,7 @@ export async function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<C
     mode,
     raw,
     configurationId,
-    reduced: reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode),
+    reduced: reduce(),
     workspaceId: opts.workspaceId,
     ...(opts.label !== undefined ? { label: opts.label } : {}),
   };
@@ -263,7 +269,7 @@ export async function autoDerive(rt: Runtime, reduced: ReducedConfiguration,
     opts.workspace.rackArea.some(rack => rack.id === reduced.id) ? opts.workspace : undefined;
   let rackBody: Record<string, unknown> | undefined;
   if (rackContext) {
-    rackBody = buildRackRecustomizePlan(rackContext, reduced.id).body;
+    rackBody = buildRackRecustomizeBody(rackContext, reduced.id);
     rackBody.configurations = (rackBody.configurations as ReducedConfiguration[])
       .map(config => config.id === reduced.id ? reduced : config);
   } else if (opts.workspace && (storageComponent || configIdTargetCodes(opts.sourceRaw).length > 0 ||
@@ -309,7 +315,7 @@ export async function autoDerive(rt: Runtime, reduced: ReducedConfiguration,
     return projectAutoDerivedSelections(withDerivedPlacements(updated, metadata), metadata.autoDerivedResults).configuration;
   }
   if (rackContext) return projectAutoDerivedSelections(
-    withDerivedPlacements(parseRackRecustomizeResult(res.raw, reduced.id).configuration, metadata),
+    withDerivedPlacements(parseRackRecustomizeResult(res.raw, reduced.id), metadata),
     metadata.autoDerivedResults).configuration;
   const body = res.raw as { configurations?: RawConfiguration[] };
   if (body.configurations?.length) {
@@ -386,27 +392,6 @@ export async function setUnconfigured(rt: Runtime, handle: string, changes: Arra
   return rt.sessions.get(handle)!;
 }
 
-async function prepareRackCustomizationDraft(rt: Runtime, workspace: WorkspaceSession, session: ConfigSession, ctx: RequestCtx): Promise<void> {
-  const ready = Array.isArray(workspace.serverState.rackCustomizationReady)
-    ? workspace.serverState.rackCustomizationReady as string[] : [];
-  if (ready.includes(session.configurationId)) return;
-  const plan = buildRackRecustomizePlan(workspace, session.configurationId);
-  const response = await rt.http.send({ ...plan, body: { kind: 'json', value: plan.body },
-    responseKind: 'json', timeoutClass: 'heavy',
-    ctx: { ...ctx, locale: workspace.locale, solution: workspace.solution } });
-  const parsed = parseRackRecustomizeResult(response.raw, session.configurationId);
-  if (Array.isArray(parsed.responseState.autoDerivedResults)) {
-    workspace.serverState.autoDerivedResults = structuredClone(parsed.responseState.autoDerivedResults);
-  }
-  acceptWorkspaceConfigurations(workspace, mergeDerivedConfigurations(
-    [...workspace.configurations.values()].map(value => value.raw), { configurations: [parsed.configuration] }));
-  workspace.serverState.rackCustomizationState = parsed.responseState;
-  if (Array.isArray(parsed.responseState.autoDerivedResults)) {
-    workspace.serverState.autoDerivedResults = structuredClone(parsed.responseState.autoDerivedResults);
-  }
-  workspace.serverState.rackCustomizationReady = [...ready, session.configurationId];
-}
-
 /** Operates only on a detached transaction draft; never acquires another lock. */
 export async function configureDraft(rt: Runtime, session: ConfigSession,
   changes: Array<{ section: string; code: string; quantity: number }>,
@@ -418,10 +403,6 @@ if (workspace) await prepareConfigIdsDraft(rt, workspace, ctx);
 if (workspace) {
   const group = linkedGroup(workspace, session.configurationId);
   if (group.linked) return configureLinkedDraft(rt, workspace, session, changes, ctx, group);
-}
-if (workspace && session.raw.type === 'rack' && usesCtoWire(session.mode) &&
-    workspace.rackArea.some(rack => rack.id === session.configurationId)) {
-  await prepareRackCustomizationDraft(rt, workspace, session, ctx);
 }
 // Client-held fabric fields: keep across autoDerive, but do not post them
 // in the derive body — DCSC rejects unknown/extra topology shapes (400).

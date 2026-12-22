@@ -97,7 +97,7 @@ For development, `npm run check` runs typecheck, lint, unit tests, offline contr
 | `dcsc_category` | Category pages, sub-category filters, services categories and the discovery routes of a category or product. |
 | `dcsc_reference_solutions` | Browse the Deployment-Ready and TruScale reference solution catalog. |
 | **Launch & import** | |
-| `dcsc_launch` | Open a CTO, LFO, LFO-as-CTO, reference solution, software or services basket, or load Unconfigured options. |
+| `dcsc_launch` | Open one or several CTO, LFO or LFO-as-CTO products, a reference solution, software or services basket, or load Unconfigured options. |
 | `dcsc_import` | Import a CFXML or Excel file or XML text. |
 | **Configure** | |
 | `dcsc_configuration_get` | Read a configuration: tabs, options, selections, feature detail, rule errors, slot and bay resources, rule changes, recommendations, rule versions. |
@@ -110,7 +110,7 @@ For development, `npm run check` runs typecheck, lint, unit tests, offline contr
 | **Workspace, racks & floor** | |
 | `dcsc_workspace_get` | Workspace summary, rack and floor layout, baskets, undo history and saved validation jobs. |
 | `dcsc_rack_get` | Rack cabinets, compatible chassis and nodes, and PDU and cord options of a rack. |
-| `dcsc_rack_add` | Add a rack cabinet to a workspace. |
+| `dcsc_rack_add` | Add a rack cabinet to a workspace, with its contents. |
 | `dcsc_rack_edit` | Place, move, unplace, detach, remove, lock, clone and copy items. |
 | `dcsc_rack_position_rule` | Valid U-positions and placement rules for an item in a rack. |
 | `dcsc_floor_set` | Position and colour racks, edit the Floor Preference, and flip the Auto Arrange and COG Validation controls. |
@@ -188,8 +188,9 @@ configuration id as that configuration and a workspace id as the whole solution.
 
 **Quantity is not placement.** `dcsc_configure` with `salesQuantity: 4` prices four
 nodes but is one configuration, so `dcsc_rack_edit` adds one item to the cabinet.
-For four nodes in a rack use `dcsc_rack_edit` (action `clone`, optionally
-`placement: "same-rack"`) and place each (`rack-clone`, `quantity-handoff-*`).
+For four nodes in a rack use `dcsc_rack_edit` (action `clone`) and place them together,
+as `contents` of `dcsc_rack_add` or `placements` of `dcsc_rack_edit`; `placement:
+"same-rack"` clones and places linked copies in one step (`rack-clone`, `quantity-handoff-*`).
 Linked edits from the source or a clone update the whole group atomically; divergent
 linked configurations are rejected during export. Configuration undo restores the
 group only while every member shares that edit boundary; use workspace history

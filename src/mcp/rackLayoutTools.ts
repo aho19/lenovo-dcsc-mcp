@@ -216,18 +216,19 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
     {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Add a rack',
-      description: 'Adds a rack cabinet (rackCode from dcsc_rack_get) to a workspace, optionally moving a non-rack configuration into it (Add Container), and returns the DCSC-validated layout.',
+      description: 'Adds a rack cabinet (rackCode from dcsc_rack_get), optionally with contents (Add Container). Returns the validated layout.',
       inputSchema: {
         session: z.string().describe('Workspace or configuration handle.'),
-        rackCode: z.string().describe('Rack product code, e.g. "7D6DCTO1WW".'),
-        configuration: z.string().optional().describe('Non-rack configuration to move into the new rack.'),
+        rackCode: z.string().describe('E.g. "7D6DCTO1WW".'),
+        contents: z.array(z.object({ configuration: z.string(), uPosition: z.number().int().min(1).max(60).optional() })).optional(),
         expectedRevision: workspaceRevision,
       },
     },
     async (args) =>
       guard(async () => {
         const workspaceId = requireWorkspaceOf(service, args.session).id;
-        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision, args.configuration);
+        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision,
+          args.contents?.map(entry => ({ sessionId: entry.configuration, position: entry.uPosition })));
         const workspace = service.sessions.getWorkspace(workspaceId)!;
         return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace) };
       }, 'dcsc_rack_add failed'),
@@ -244,8 +245,8 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
         session: z.string().describe('Workspace handle, or a configuration handle in it.'),
         action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel', 'quantity']),
         configuration: z.string().optional().describe('Item to act on.'),
-        placements: z.array(z.object({ configuration: z.string(), rackId: z.string(), uPosition: z.number().int().min(1).optional() })).optional()
-          .describe('place, move: many in one layout request.'),
+        placements: z.array(z.object({ configuration: z.string(), rackId: z.string(), uPosition: z.number().int().min(1).max(60).optional() })).optional()
+          .describe('place, move: many at once.'),
         rackId: z.string().optional().describe('Target rack (place, move, lock empty U, addHardware, changeModel, quantity).'),
         quantity: z.number().int().min(1).max(MAX_RACK_QUANTITY).optional().describe('Total racks.'),
         productCode: z.string().optional().describe('addHardware: CTO code.'),
