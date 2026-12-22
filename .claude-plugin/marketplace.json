@@ -1,0 +1,12 @@
+{
+  "name": "lenovo-dcsc",
+  "owner": { "name": "leuquim" },
+  "description": "Lenovo Data Center Solution Configurator for Claude Code.",
+  "plugins": [
+    {
+      "name": "lenovo-dcsc",
+      "description": "MCP server for the Lenovo Data Center Solution Configurator. Prices are anonymous list prices, not a quote.",
+      "source": { "source": "url", "url": "https://github.com/aho19/lenovo-dcsc-mcp.git", "ref": "release" }
+    }
+  ]
+}
