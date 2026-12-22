@@ -118,6 +118,8 @@ export function projectConfigurationErrors(index: ConfigIndex): ConfigurationErr
     .map((ref) => ({ tab: ref.tab, subTab: ref.subTab, section: ref.title, errors: ref.section.errors! }));
 }
 
+export const readableRuleText = (text: string): string => shortDesc(cleanRuleText(text), Infinity);
+
 export interface RuleErrorSummary {
   section: string;
   message: string;
@@ -127,7 +129,6 @@ export interface RuleErrorSummary {
 
 const MAX_CODES_PER_RULE_TERM = 12;
 const cleanRuleText = (text: string): string => text.replace(/\((?:REMOVETAG|T):[^)]*\)|\[T:\]|##/g, '');
-export const readableRuleText = (text: string, max = Infinity): string => shortDesc(cleanRuleText(text), max);
 
 /** One readable line per rule error; DCSC messages carry ##markers##, internal tags and HTML. */
 export function summarizeRuleErrors(errors: ConfigurationError[]): RuleErrorSummary[] {
@@ -141,7 +142,7 @@ export function summarizeRuleErrors(errors: ConfigurationError[]): RuleErrorSumm
     });
     return {
       section,
-      message: readableRuleText(String(error['message'] ?? 'DCSC rule error'), 600),
+      message: shortDesc(cleanRuleText(String(error['message'] ?? 'DCSC rule error')), 600),
       ...(terms.length > 0 ? { parts: Object.fromEntries(terms) } : {}),
     };
   }));
