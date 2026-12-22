@@ -145,10 +145,8 @@ describe('option projections', () => {
       index,
       currency: 'USD',
       country: 'US',
-      pricedAt: 0,
     });
     const tab = projectTab({
-      sessionId: 'sess-1',
       revision: 1,
       index,
       tab: 'Storage & Drives',
@@ -167,24 +165,13 @@ describe('option projections', () => {
       query: 'rack drive',
     });
 
-    expect(summary.tabs[0]).toMatchObject({
-      id: 'Storage & Drives',
-      title: 'Storage & Drives',
-    });
-    expect(tab.tabId).toBe('Storage & Drives');
+    expect(summary.tabs).toEqual(['Storage & Drives']);
+    expect(tab.tab).toBe('Storage & Drives');
     const unpriced = buildIndex({ ...raw, tabs: raw.tabs!.map(candidate => ({ ...candidate, subTabs: candidate.subTabs!.map(subTab => ({
       ...subTab, sections: subTab.sections!.map(section => ({ ...section, priceNotAvailable: true })) })) })) });
-    expect(projectTab({ sessionId: 'sess-1', revision: 1, index: unpriced, tab: 'Storage & Drives', currency: 'USD' }).tabSubtotal).toBeNull();
-    expect(tab.sections[0]).toMatchObject({
-      id: 'storage-drives.front-drive',
-      sectionName: 'FRONT_DRIVE',
-    });
-    expect(view.options[0]).toMatchObject({
-      tabId: 'Storage & Drives',
-      sectionId: 'storage-drives.front-drive',
-      sectionName: 'FRONT_DRIVE',
-      configure: { section: 'storage-drives.front-drive', code: 'DRIVE00' },
-    });
+    expect(projectTab({ revision: 1, index: unpriced, tab: 'Storage & Drives', currency: 'USD' }).tabSubtotal).toBeNull();
+    expect(tab.sections).toEqual({ 'storage-drives.front-drive': { title: 'Front drives', options: 20 } });
+    expect(view.options['storage-drives.front-drive']![0]).toMatchObject({ code: 'DRIVE00' });
   });
 
   it('advances by the retained count and preserves every search selector', () => {
@@ -211,12 +198,13 @@ describe('option projections', () => {
       maxBytes: 2_000,
     });
 
-    expect(view.options.length).toBeGreaterThan(0);
-    expect(view.options.length).toBeLessThan(found.items.length);
+    const listed = Object.values(view.options).flat().length;
+    expect(listed).toBeGreaterThan(0);
+    expect(listed).toBeLessThan(found.items.length);
     expect(view.next).toEqual({ tool: 'dcsc_configuration_get', arguments: {
       session: 'sess-1', view: 'options', query: 'rack drive', tab: 'Storage & Drives',
       section: 'storage-drives.front-drive', filter: 'selectable',
-      offset: view.options.length, limit: found.limit,
+      offset: listed, limit: found.limit,
     } });
   });
 
@@ -239,9 +227,10 @@ describe('option projections', () => {
         maxBytes: 2_000,
       });
 
-      expect(view.options.length).toBeGreaterThan(0);
-      seen.push(...view.options.map((option) => option.code));
-      offset += view.options.length;
+      const listed = Object.values(view.options).flat();
+      expect(listed.length).toBeGreaterThan(0);
+      seen.push(...listed.map((option) => option.code));
+      offset += listed.length;
     }
 
     expect(seen).toEqual(Array.from({ length: 20 }, (_, i) => `DRIVE${String(i).padStart(2, '0')}`));

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { Page } from 'playwright';
 
 import { CAPTURE_EXPORT_FORMS, captureBrowserExport } from '../exportUi.js';
+import { optionRows } from '../continuations.js';
 import { normalizers, type Json, type ParityCase } from '../harness.js';
 import { visible } from '../settingsUi.js';
 import { chooseAntOption, clickCheckbox, displayedTotal, openMicrosoftCal, softwareDeriveAfter, userCalPanel } from '../softwareUi.js';
@@ -15,7 +16,6 @@ const COMPANION_QUANTITY = 3;
 const object = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {};
 const PARENT_SECTION = 'T1K2';
 const CAL_SECTION = 'T1K2/T1K3/CAL_50_2025';
-const rowsOf = (value: unknown): Json[] => Array.isArray(value) ? value.map(object) : [];
 const quantitiesForCode = (value: unknown, code: string): number[] => {
   if (Array.isArray(value)) return value.flatMap(item => quantitiesForCode(item, code));
   if (!value || typeof value !== 'object') return [];
@@ -61,9 +61,9 @@ export default {
       const session = String(launched['session']);
       const sectionId = async (sectionName: string, code: string) => {
         const options = await mcp.call('dcsc_configuration_get', { session, view: 'options', query: code, section: sectionName, limit: 100 });
-        const option = rowsOf(options['options']).find(row => row['code'] === code && row['sectionName'] === sectionName);
+        const option = optionRows(options).find(row => row['code'] === code);
         assert(option, `Section ${sectionName} offers no ${code}.`);
-        return String(option['sectionId']);
+        return String(option['section']);
       };
       // The CAL filter section exists only after its T1K3 group is selected, so each edit resolves its section after the previous one.
       await mcp.call('dcsc_configure', { session, changes: [{ section: await sectionId(PARENT_SECTION, 'T1K3'), code: 'T1K3', quantity: 1 }] });

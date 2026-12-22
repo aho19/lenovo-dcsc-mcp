@@ -210,7 +210,8 @@ describe('tool power accounting', () => {
     const handlers = register(fakeService([ws]));
     const power = parse(await handlers.get('dcsc_power_get')!({ session: ws.id }));
     expect(power).toMatchObject({ total: { maxKW: 5 }, perConfiguration: [{ salesQuantity: 2 }],
-      perRack: [{ maxKW: 5, physicallyPlacedUnits: 2 }], unplacedSalesUnits: [] });
+      perRack: [{ maxKW: 5, physicallyPlacedUnits: 2 }] });
+    expect(power).not.toHaveProperty('unplacedSalesUnits');
     expect(parse(await handlers.get('dcsc_compare')!({ analysis: { kind: 'scenarios', sessions: [ws.id] } }))).toMatchObject({
       scenarios: [{ listPrice: 40000, maxKW: 5 }],
     });

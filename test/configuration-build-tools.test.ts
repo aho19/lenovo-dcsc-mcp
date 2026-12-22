@@ -43,28 +43,28 @@ describe('option search', () => {
   it('lists a part once with every section that offers it, and drops partial matches when a full match exists', async () => {
     const { options } = setup([drives('NONRAID'), drives('ARRAY_1'), drives('ARRAY_2')]);
     const found = await options({ query: '7.68TB NVMe' });
-    expect(found).toMatchObject({ page: { total: 1 }, options: [
-      { code: 'NV76', sectionId: 'storage.nonraid', otherSections: ['storage.array-1', 'storage.array-2'] }] });
+    expect(found).toMatchObject({ total: 1, options: {
+      'storage.nonraid': [{ code: 'NV76', alsoIn: 2 }] } });
     expect(found['hint']).toBeUndefined();
   });
 
   it('keeps a selected row separate and still addresses each section by name', async () => {
     const { options } = setup([drives('NONRAID'), drives('ARRAY_1', { results: [{ code: 'NV76', quantity: 2 }] })]);
-    expect(await options({ query: 'NV76' })).toMatchObject({ page: { total: 2 }, options: [
-      { sectionId: 'storage.nonraid' }, { sectionId: 'storage.array-1', sel: 2 }] });
+    expect(await options({ query: 'NV76' })).toMatchObject({ total: 2, options: {
+      'storage.nonraid': [{ code: 'NV76' }], 'storage.array-1': [{ code: 'NV76', sel: 2 }] } });
     expect(await options({ query: 'NV76', section: 'ARRAY_1' })).toMatchObject({
-      section: 'storage.array-1', page: { total: 1 }, options: [{ sel: 2 }] });
+      total: 1, options: { 'storage.array-1': [{ sel: 2 }] } });
   });
 
   it.each([['B3220', 0], ['B3220 NVMe', 1]])('points to other solution modes when "%s" is not fully matched', async (query, total) => {
     const found = await setup([drives('NONRAID')]).options({ query });
-    expect(found).toMatchObject({ page: { total } });
+    expect(found).toMatchObject({ total });
     expect(found['hint']).toContain('General Purpose mode');
   });
 
   it('gives no mode hint when only the caller\'s own filter excludes the part', async () => {
     const found = await setup([drives('NONRAID')]).options({ query: 'NVMe', filter: 'selected' });
-    expect(found).toMatchObject({ page: { total: 0 } });
+    expect(found).toMatchObject({ total: 0 });
     expect(found['hint']).toBeUndefined();
   });
 });
@@ -88,6 +88,17 @@ describe('dcsc_configure rule errors', () => {
 });
 
 describe('feature details', () => {
+  it('looks up the supply of every listed option in one request and reports a part DCSC omits as unknown', async () => {
+    const { service, options } = setup([drives('NONRAID')]);
+    const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: [{ ctoCode: 'NODE',
+      features: [{ code: 'NV76', shippingStatus: ['10', '10', '30', '30', '30', '30'] }] }] } as never);
+    const found = await options({ query: '7.68TB', supply: true });
+    expect(send).toHaveBeenCalledTimes(1);
+    const supply = Object.fromEntries((found['options'] as Record<string, Array<{ code: string; supply: string }>>)['storage.nonraid']!
+      .map(row => [row.code, row.supply]));
+    expect(supply).toEqual({ NV76: 'at-risk (available week 1-2, at-risk week 3-13)', SA76: 'unknown' });
+  });
+
   it('pages an oversized upstream lookup instead of failing, covering every code once', async () => {
     const codes = Array.from({ length: 10 }, (_, i) => `PART${i}`);
     const { service, call } = setup([drives('NONRAID', { features: codes.map(code => ({ code, description: 'x'.repeat(700) })) })]);
@@ -96,12 +107,12 @@ describe('feature details', () => {
       return { raw: [{ ctoCode: 'NODE', features: resultFeatures.map(({ code }) => ({ code, description: 'x'.repeat(700) })) }] } as never;
     });
     const seen: string[] = [];
-    let args: Obj | undefined = { view: 'features', codes, upstream: true };
+    let args: Obj | undefined = { view: 'features', codes, supply: true };
     while (args) {
       const page = await call('dcsc_configuration_get', args);
-      const listed = (page['upstream'] as Array<{ code: string }>).map(spec => spec.code);
-      expect((page['features'] as Array<{ code: string }>).map(feature => feature.code)).toEqual(listed);
-      seen.push(...listed);
+      const listed = page['features'] as Array<{ code: string; supply?: string }>;
+      expect(listed.every(feature => feature.supply !== undefined)).toBe(true);
+      seen.push(...listed.map(feature => feature.code));
       args = (page['next'] as { arguments: Obj } | undefined)?.arguments;
     }
     expect(seen).toEqual(codes);

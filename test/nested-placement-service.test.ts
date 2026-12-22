@@ -410,7 +410,7 @@ it('counts a nested node as physically placed in configuration-scoped power resu
   const reply = await handlers.get('dcsc_power_get')!({ session: result.nestedPlacement!.session });
   const report = JSON.parse(reply.content[0]!.text);
   expect(report.perRack).toMatchObject([{ rackId: 'rack-1', physicallyPlacedUnits: 1, powerContributors: 1, powerAvailable: true }]);
-  expect(report.unplacedSalesUnits).toEqual([]);
+  expect(report).not.toHaveProperty('unplacedSalesUnits');
 });
 
 it.each(['incompatible', 'dropped-copy', 'disk'])('rolls back the complete nested operation on %s', async failure => {

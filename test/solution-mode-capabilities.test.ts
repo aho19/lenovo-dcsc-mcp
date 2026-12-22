@@ -27,19 +27,11 @@ async function inspectModes(raw: unknown) {
 }
 
 describe('website mode capability discovery', () => {
-  it('retains UI labels and the exact GP versus AI/HPC function differences', async () => {
-    const result = await inspectModes(modes);
-    expect(result.solutionModes).toEqual([
-      expect.objectContaining({ mode: 'General Purpose', description: 'General Purpose',
-        websiteFunctions: expect.objectContaining({ Preference: false, AutoConnection: false, AutoArrange: false }) }),
-      expect.objectContaining({ mode: 'HPC and AI - Systems', description: 'AI & HPC – ThinkSystem Hardware',
-        websiteFunctions: expect.objectContaining({ Preference: true, AutoConnection: true, AutoArrange: true }) }),
+  it('lists the modes with their UI labels', async () => {
+    expect((await inspectModes(modes)).solutionModes).toEqual([
+      { mode: 'General Purpose', description: 'General Purpose' },
+      { mode: 'HPC and AI - Systems', description: 'AI & HPC – ThinkSystem Hardware' },
     ]);
-  });
-
-  it('does not invent capability values when the upstream response omits them', async () => {
-    const result = await inspectModes([{ mode: 'General Purpose', masterSlices: ['GP'] }]);
-    expect(result.solutionModes).toEqual([{ mode: 'General Purpose', masterSlices: ['GP'] }]);
   });
 });
 

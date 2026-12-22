@@ -22,8 +22,8 @@ const sorted = (values: string[]) => [...values].sort();
 async function browseLevel(h: Harness, categoryPath: string[]) {
   const categories: string[] = [];
   const products: string[] = [];
-  for await (const page of pages(h.mcp, { tool: 'dcsc_search', arguments: { search: {
-    kind: 'tree', categoryPath, categoryOffset: 0, offset: 0, limit: PAGE, solutionMode: SOLUTION_MODE } } })) {
+  for await (const page of pages(h.mcp, { tool: 'dcsc_search', arguments: {
+    kind: 'tree', categoryPath, categoryOffset: 0, offset: 0, limit: PAGE, solutionMode: SOLUTION_MODE } })) {
     for (const raw of array(page['categories'])) {
       const item = object(raw);
       categories.push(String(typeof item['name'] === 'string' ? item['name'] : await detailField(h.mcp, continuation(item['detail']), 'name')));
@@ -69,13 +69,12 @@ export default {
     });
 
     const firstProduct = await step('product-search', async () => {
-      const found = await enumerateIds(mcp, 'dcsc_search', { search: { kind: 'products', query: SEARCH_TEXT, type: 'CTO',
-        solutionMode: SOLUTION_MODE, offset: 0, limit: PAGE } }, 'products', 'code');
+      const found = await enumerateIds(mcp, 'dcsc_search', { kind: 'products', query: SEARCH_TEXT, type: 'CTO',
+        solutionMode: SOLUTION_MODE, offset: 0, limit: PAGE }, 'products', 'code');
       const expected = searchCatalogPage(home.catalog, { query: SEARCH_TEXT, type: 'CTO', limit: home.catalog.entries.length, offset: 0 })
         .items.map(entry => entry.code);
       compare('products-enumerated', sorted(expected), sorted(found.ids));
       compare('products-unique', found.ids.length, new Set(found.ids).size);
-      compare('products-fingerprint', true, typeof found.fingerprint === 'string');
       return found.ids[0]!;
     });
 
@@ -85,6 +84,8 @@ export default {
       await page.goto(DCSC_HOME, { waitUntil: 'domcontentloaded', timeout: 90_000 });
       const pending = page.waitForResponse(response => response.url().includes('/api/category_hierarchies')
         && response.url().includes('withdrawnDate='), { timeout: 120_000 });
+      // Handled here too, so a failed settings change is reported instead of crashing the run.
+      pending.catch(() => undefined);
       const date = await chooseWithdrawnSince(page, 1);
       const response = await pending;
       const withdrawnCatalog = webCatalog(await response.json());
@@ -92,8 +93,8 @@ export default {
 
       const set = await mcp.call('dcsc_settings_set', { withdrawnSince: date });
       compare('setting-echoed', date, set['withdrawnSince']);
-      const found = await enumerateIds(mcp, 'dcsc_search', { search: { kind: 'products', query: SEARCH_TEXT,
-        solutionMode: SOLUTION_MODE, offset: 0, limit: PAGE } }, 'products', 'code');
+      const found = await enumerateIds(mcp, 'dcsc_search', { kind: 'products', query: SEARCH_TEXT,
+        solutionMode: SOLUTION_MODE, offset: 0, limit: PAGE }, 'products', 'code');
       const expected = searchCatalogPage(withdrawnCatalog, { query: SEARCH_TEXT, includeWithdrawn: true,
         limit: withdrawnCatalog.entries.length, offset: 0 }).items.map(entry => entry.code);
       compare('withdrawn-products', sorted(expected), sorted(found.ids));
@@ -101,13 +102,9 @@ export default {
     });
 
     await step('parts', async () => {
-      const first = await mcp.call('dcsc_search', { search: { kind: 'parts', query: 'Premier', types: ['SERVICE'], mode: 'CTO',
-        solutionMode: SOLUTION_MODE, offset: 0, limit: PAGE } });
-      const page = object(first['page']);
-      compare('parts-contract', { source: 'GET /api/findpart', completeness: 'unknown', pagination: 'none-reported', scope: 'local-snapshot', total: false },
-        { source: page['source'], completeness: page['upstreamCompleteness'], pagination: page['upstreamPagination'],
-          scope: page['continuationScope'], total: Object.hasOwn(first, 'total') });
-      compare('parts-large-response', true, Number(page['itemsInFetchedResponse']) > 1_000);
+      const first = await mcp.call('dcsc_search', { kind: 'parts', query: 'Premier', types: ['SERVICE'], mode: 'CTO',
+        solutionMode: SOLUTION_MODE, offset: 0, limit: PAGE });
+      compare('parts-large-response', true, Number(first['fetched']) > 1_000);
       const next = continuation(first['next']);
       const second = await mcp.call(next.tool, next.arguments);
       const codes = [...array(first['parts']), ...array(second['parts'])].map(item => String(object(item)['code']));

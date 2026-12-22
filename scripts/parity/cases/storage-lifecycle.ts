@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { HPC_MODE, HPC_MODE_LABEL, commercialRows, object, persistedWorkspace, rows, selectedQuantity, text, websiteImport, type Obj } from '../fabric.js';
 import type { ParityCase } from '../harness.js';
+import { optionRows } from '../continuations.js';
 
 const SERVER_CODE = '7D73CTOHWW';
 const RACK_CODE = '7D6DCTO1WW';
@@ -34,9 +35,9 @@ export default {
       const server = String(launched['session']);
       const workspace = String(launched['workspace']);
       const options = await call('dcsc_configuration_get', { view: 'options', session: server, query: 'ATZV', limit: 10 });
-      const hba = rows(options['options']).find(option => option['code'] === 'ATZV');
-      assert(hba?.['sectionId'], 'Current server catalog has no ATZV HBA target.');
-      await call('dcsc_configure', { session: server, changes: [{ section: hba['sectionId'], code: 'ATZV', quantity: 1 }] });
+      const hba = optionRows(options).find(option => option['code'] === 'ATZV');
+      assert(hba?.['section'], 'Current server catalog has no ATZV HBA target.');
+      await call('dcsc_configure', { session: server, changes: [{ section: hba['section'], code: 'ATZV', quantity: 1 }] });
       await call('dcsc_rack_add', { session: workspace, rackCode: RACK_CODE });
       const catalog = await call('dcsc_network_get', { session: workspace, collection: 'storageControllers', limit: 100, fields: ['option', 'featureCode'] });
       return { server, workspace, catalog };
@@ -59,9 +60,9 @@ export default {
       assert.equal(reopened['configuration'], opened['configuration']);
       assert.equal(reopened['revision'], opened['revision']);
       const controllerOptions = await call('dcsc_configuration_get', { view: 'options', session: opened['configuration'], query: 'AV1W', limit: 10 });
-      const cable = rows(controllerOptions['options']).find(option => option['code'] === 'AV1W');
-      assert(cable?.['sectionId'], 'Current controller catalog has no captured AV1W cable option.');
-      await call('dcsc_configure', { session: opened['configuration'], changes: [{ section: cable['sectionId'], code: 'AV1W', quantity: 4 }] });
+      const cable = optionRows(controllerOptions).find(option => option['code'] === 'AV1W');
+      assert(cable?.['section'], 'Current controller catalog has no captured AV1W cable option.');
+      await call('dcsc_configure', { session: opened['configuration'], changes: [{ section: cable['section'], code: 'AV1W', quantity: 4 }] });
       const edited = workspaceState(workspace);
       assert.equal(selectedQuantity(configurationById(edited, controllerId), 'DAC_SFP28_CABLE', 'AV1W'), 4);
       assert(hasNoPhysicalItem(edited, controllerId));

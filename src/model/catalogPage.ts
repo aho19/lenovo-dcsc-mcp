@@ -18,7 +18,7 @@ export function projectCatalogPage(options: {
 }): Record<string, unknown> {
   const fingerprint = createHash('sha256').update(JSON.stringify({
     arguments: options.arguments, context: options.context, items: options.items,
-  })).digest('hex');
+  })).digest('hex').slice(0, 12);
   if (options.expectedCatalogFingerprint !== undefined && options.expectedCatalogFingerprint !== fingerprint) {
     throw new Error(`The catalog or query context changed. Restart ${options.tool} without expectedCatalogFingerprint and offset to enumerate the current results.`);
   }
@@ -29,11 +29,8 @@ export function projectCatalogPage(options: {
     });
   }
   const items = options.items.slice(options.offset, options.offset + Math.min(options.limit, 50));
-  const page = options.base.page as Record<string, unknown> | undefined;
   const result = (): Record<string, unknown> => ({
     ...options.base,
-    catalogFingerprint: fingerprint,
-    page: { ...page, offset: options.offset, limit: options.limit, returned: items.length },
     [options.collection]: items,
     ...(options.offset + items.length < options.items.length ? {
       next: { tool: options.tool, arguments: { ...args, offset: options.offset + items.length, limit: options.limit } },

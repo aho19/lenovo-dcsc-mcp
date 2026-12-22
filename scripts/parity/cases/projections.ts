@@ -5,7 +5,7 @@ import { reduceConfiguration } from '../../../src/domain/reduce.js';
 import type { RawConfiguration } from '../../../src/model/types.js';
 import { saveSessions } from '../../../src/session/persist.js';
 import { SessionStore } from '../../../src/session/SessionStore.js';
-import { array, continuation, object, pages, readText, type Continuation } from '../continuations.js';
+import { array, collectionLink, continuation, object, pages, readText, type Continuation } from '../continuations.js';
 import type { ParityCase } from '../harness.js';
 
 const CONFIGURATIONS = 80;
@@ -75,10 +75,10 @@ export default {
         { configurations: totals['configurations'], cables: totals['cables'], rawConnections: totals['rawConnections'] });
       return summary;
     });
-    const link = (name: string) => continuation(object(object(summary['pages'])[name])['inspect']);
+    const link = (name: string) => collectionLink(summary, name);
 
     await step('cabling-diagnostics', async () => {
-      const diagnostics = await mcp.call(link('cablingDiagnostics').tool, link('cablingDiagnostics').arguments);
+      const diagnostics = await mcp.call('dcsc_workspace_get', { session: seeded.workspace, expectedRevision: summary['revision'], path: ['cablingDiagnostics'] });
       const items = array(diagnostics['items']).map(object);
       const networkItem = object(items.find(item => item['key'] === 'networks'));
       const networks = networkItem['next']
@@ -110,7 +110,7 @@ export default {
     });
 
     await step('layout', async () => {
-      const layout = await mcp.call('dcsc_workspace_get', { session: seeded.workspace, view: { kind: 'layout' } });
+      const layout = await mcp.call('dcsc_workspace_get', { session: seeded.workspace, view: 'layout' });
       const rack = object(array(layout['racks'])[0]);
       compare('layout-rack', { items: 1, errors: 1 }, { items: array(rack['items']).length, errors: array(rack['errors']).length });
     });

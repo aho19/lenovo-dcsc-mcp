@@ -1,5 +1,8 @@
 import { jsonBytes } from '../util/jsonBytes.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+
+const TEXT_PAGE_CHARACTERS = 1000;
+
 /** Lossless, bounded navigation for retained upstream reports and recovery state. */
 export function projectJsonPage(source: unknown, options: {
   tool: string; arguments: Record<string, unknown>; path: string[]; offset: number; limit: number;
@@ -17,7 +20,7 @@ export function projectJsonPage(source: unknown, options: {
   const args = { ...options.arguments, [pathArgument]: options.path, limit: options.limit };
   const next = (offset: number) => ({ tool: options.tool, arguments: { ...args, offset } });
   if (typeof value === 'string') {
-    const text = value.slice(options.offset, options.offset + Math.min(options.limit, 1000));
+    const text = value.slice(options.offset, options.offset + TEXT_PAGE_CHARACTERS);
     return { path: options.path, offset: options.offset, total: value.length, text,
       ...(options.offset + text.length < value.length ? { next: next(options.offset + text.length) } : {}) };
   }
@@ -26,7 +29,7 @@ export function projectJsonPage(source: unknown, options: {
     const large = Buffer.byteLength(JSON.stringify(entry) ?? '') > 1000;
     return large ? { key, type: Array.isArray(entry) ? 'array' : typeof entry,
       next: { tool: options.tool, arguments: { ...args, [pathArgument]: [...options.path, key], offset: 0,
-        ...(typeof entry === 'string' ? { limit: 1000 } : {}) } } }
+      } } }
       : { key, value: entry };
   });
   const result = () => ({ path: options.path, offset: options.offset, total: entries.length, returned: page.length,

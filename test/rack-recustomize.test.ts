@@ -151,18 +151,22 @@ describe('rack recustomization contract', () => {
     expect(parsed.configuration.totalPrice).toBe(12_706.51);
   });
 
+  it('takes the rack when DCSC also returns the source of a cloned server', () => {
+    expect(parseRackRecustomizeResult({ configurations: [
+      { id: RACK_ID, tabs: [], totalPrice: 5 }, { id: SERVER_ID, tabs: [] },
+    ] }, RACK_ID).configuration).toEqual({ id: RACK_ID, tabs: [], totalPrice: 5 });
+  });
+
   it('rejects non-racks, mixed hardware modes and incomplete or mismatched responses', () => {
     const ws = workspace();
     expect(() => buildRackRecustomizePlan(ws, SERVER_ID)).toThrow(/not an active physical rack/);
     [...ws.configurations.values()][1]!.mode = 'lfo';
     expect(() => buildRackRecustomizePlan(ws, RACK_ID)).toThrow(/CTO-only/);
 
-    expect(() => parseRackRecustomizeResult({}, RACK_ID)).toThrow(/exactly one configuration/);
-    expect(() => parseRackRecustomizeResult({ configurations: [
-      { id: RACK_ID, tabs: [] }, { id: SERVER_ID, tabs: [] },
-    ] }, RACK_ID)).toThrow(/exactly one configuration/);
-    expect(() => parseRackRecustomizeResult({ configurations: [{ id: SERVER_ID, tabs: [] }] }, RACK_ID))
-      .toThrow(/instead of/);
+    expect(() => parseRackRecustomizeResult({}, RACK_ID)).toThrow(/0 times/);
+    expect(() => parseRackRecustomizeResult({ configurations: [{ id: SERVER_ID, tabs: [] }] }, RACK_ID)).toThrow(/0 times/);
+    expect(() => parseRackRecustomizeResult({ configurations: [{ id: RACK_ID, tabs: [] }, { id: RACK_ID, tabs: [] }] }, RACK_ID))
+      .toThrow(/2 times/);
     expect(() => parseRackRecustomizeResult({ configurations: [{ id: RACK_ID }] }, RACK_ID))
       .toThrow(/without tabs/);
   });

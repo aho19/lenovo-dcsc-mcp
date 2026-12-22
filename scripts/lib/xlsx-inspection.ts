@@ -167,3 +167,10 @@ export function workbookEvidence(workbook: WorkbookInspection): Record<string, u
     media: workbook.media.map(item => ({ path: item.path, bytes: item.bytes, width: item.width, height: item.height })),
   };
 }
+
+/** The Quote's unit price column; Lenovo inserts columns before it, so its header locates it. */
+export function quotePriceColumn(workbook: WorkbookInspection): string {
+  const column = workbook.sheets['Quote']!.rows.flatMap(row => Object.entries(row.cells)).find(([, value]) => value === 'Price')?.[0];
+  if (!column) throw new Error('The Quote sheet has no Price column.');
+  return column;
+}

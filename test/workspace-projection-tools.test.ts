@@ -42,6 +42,12 @@ function json(reply: Reply): Record<string, unknown> {
   return JSON.parse(reply.content[0]!.text) as Record<string, unknown>;
 }
 
+function collectionLink(reply: Record<string, unknown>, name: string): Continuation {
+  expect((reply['totals'] as Record<string, number>)[name]).toBeGreaterThan(0);
+  const inspect = reply['inspect'] as Continuation;
+  return { ...inspect, arguments: { ...inspect.arguments, path: [name] } };
+}
+
 describe('registered bounded workspace readers', () => {
   it('keeps a small layout complete and rejects a continuation after its workspace changes', async () => {
     const { service, session, workspace, handlers } = setup();
@@ -58,19 +64,18 @@ describe('registered bounded workspace readers', () => {
     }];
 
     const handler = handlers.get('dcsc_workspace_get')!;
-    const summaryReply = await handler({ session: workspace.id, view: { kind: 'layout' } });
+    const summaryReply = await handler({ session: workspace.id, view: 'layout' });
     expect(summaryReply.isError).not.toBe(true);
     const summary = json(summaryReply);
     expect(Buffer.byteLength(summaryReply.content[0]!.text)).toBeLessThan(7_500);
     expect((summary['racks'] as Array<Record<string, unknown>>)[0]).toMatchObject({
-      itemCount: 1, itemsReturned: 1, itemsComplete: true,
-      errorCount: 1, errorsReturned: 1, errorsComplete: true,
+      itemCount: 1, items: [{ code: 'NODE' }], errorCount: 1, errors: [{ code: 'INFO' }],
     });
 
-    const rawLink = ((summary['pages'] as Record<string, { inspect: Continuation }>)['rawConnections']!).inspect;
+    const rawLink = collectionLink(summary, 'rawConnections');
     expect(rawLink).toMatchObject({
       tool: 'dcsc_workspace_get',
-      arguments: { session: workspace.id, expectedRevision: workspace.revision, view: { kind: 'layout', path: ['rawConnections'] } },
+      arguments: { session: workspace.id, expectedRevision: workspace.revision, view: 'layout', path: ['rawConnections'] },
     });
     const rawPage = json(await handler(rawLink.arguments));
     expect(rawPage).toMatchObject({ path: ['rawConnections'], total: 1, returned: 1 });
@@ -81,7 +86,7 @@ describe('registered bounded workspace readers', () => {
     expect(stale.content[0]!.text).toContain('changed from revision');
     expect(stale.content[0]!.text).toContain('Restart dcsc_workspace_get');
 
-    const unbound = await handler({ session: workspace.id, view: { kind: 'summary', path: ['cables'], offset: 0, limit: 20 } });
+    const unbound = await handler({ session: workspace.id, view: 'summary', path: ['cables'], offset: 0, limit: 20 });
     expect(unbound.isError).toBe(true);
     expect(unbound.content[0]!.text).toContain('expectedRevision is required');
   });
@@ -104,12 +109,12 @@ describe('registered bounded workspace readers', () => {
     const summary = json(summaryReply);
     expect(Buffer.byteLength(summaryReply.content[0]!.text)).toBeLessThan(7_500);
     expect(summary).toMatchObject({
-      totalPrice: 240, priceIncomplete: false,
+      totalPrice: 240,
       subtotals: { configurations: 200, standaloneSoftware: 40 },
       totals: { configurations: 1, cables: 83, standaloneSoftware: 1 },
     });
 
-    const inspect = ((summary['pages'] as Record<string, { inspect: Continuation }>)['cables']!).inspect;
+    const inspect = collectionLink(summary, 'cables');
     const keys: string[] = [];
     let arguments_: Record<string, unknown> | undefined = inspect.arguments;
     while (arguments_) {
@@ -138,13 +143,13 @@ describe('registered bounded workspace readers', () => {
       workspace: workspace.id,
       integrityWarningCount: 100,
     });
-    const page = result['integrityWarningsPage'] as { inspect: Continuation };
-    expect(page.inspect.arguments).toMatchObject({
+    const inspect = result['inspect'] as Continuation;
+    expect(inspect.arguments).toMatchObject({
       session: workspace.id,
       expectedRevision: workspace.revision,
-      view: { kind: 'summary', path: ['integrityWarnings'] },
+      view: 'summary', path: ['integrityWarnings'],
     });
-    expect(json(await handler(page.inspect.arguments))).toMatchObject({
+    expect(json(await handler(inspect.arguments))).toMatchObject({
       path: ['integrityWarnings'], total: 100,
     });
   });

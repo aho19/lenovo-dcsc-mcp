@@ -48,6 +48,8 @@ export function createWeb(outDir: string) {
     const context = await browser.newContext({
       viewport: { width: 1920, height: 1080 }, serviceWorkers: 'block', acceptDownloads: true,
     });
+    // Outside the US the site detects the visitor's country and prompts to change to it, which closes open menus.
+    await context.route('**/api/current_country*', route => route.fulfill({ contentType: 'text/plain', body: 'US' }));
     contexts.push(context);
     return context.newPage();
   };

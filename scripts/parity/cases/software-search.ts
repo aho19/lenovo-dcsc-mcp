@@ -41,7 +41,7 @@ export default {
     });
 
     await step('mcp-search', async () => {
-      const found = await enumerateIds(mcp, 'dcsc_search', { search: { kind: 'software', productCode: PRODUCT, mode: 'CTO', limit: SEARCH_PAGE } }, 'software', 'code');
+      const found = await enumerateIds(mcp, 'dcsc_search', { kind: 'software', productCode: PRODUCT, mode: 'CTO', limit: SEARCH_PAGE }, 'software', 'code');
       compare('search-mode', 'cto', native.mode);
       compare('search-software', native.codes, [...new Set(found.ids)].sort());
     });

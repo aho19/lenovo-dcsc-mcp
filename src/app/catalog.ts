@@ -28,8 +28,11 @@ import { lookupParts, partSupplyStatus, pricingContext } from './standalone.js';
 import { modesContaining } from './launch.js';
 import type { Runtime } from './runtime.js';
 
+/** What DCSC reports for configure-to-order systems, whose price depends on the configuration. */
+const PLACEHOLDER_PRICE = 0.01;
 const LOCALE_LIST_DEFAULT_LIMIT = 20;
 const SID_PAGE_DEFAULT = 10;
+const SID_PAGE_MAX = 25;
 const RAW_PAGE_DEFAULT = 20;
 const SPECIALTY_ROWS_MAX = 50;
 const SERVICE_PORTAL_CHILD_PREVIEW = 12;
@@ -63,7 +66,8 @@ export async function settingsGet(rt: Runtime, args: { localeQuery?: string | un
       })),
     };
   }
-  return { locale: rt.locale, withdrawnSince: rt.withdrawnSince ?? null, solutionModes: modes, ...(locales ? { locales } : {}) };
+  return { locale: rt.locale, withdrawnSince: rt.withdrawnSince ?? null,
+    solutionModes: modes.map(({ mode, description }) => ({ mode, description })), ...(locales ? { locales } : {}) };
 }
 
 const WITHDRAWN_SINCE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
@@ -132,14 +136,14 @@ export async function searchCatalog(rt: Runtime, args: SearchArgs): Promise<unkn
 async function searchServices(rt: Runtime, args: SearchVariant<'serviceProducts'>) {
   const ctx = rt.newCtx();
   const solution = await rt.resolveSolution(ctx, args.solutionMode);
-  const products = await searchServiceProducts(rt.http, { ...ctx, solution }, args.query);
+  const products = await searchServiceProducts(rt.http, { ...ctx, solution }, args.query ?? '');
   return projectCatalogPage({
     tool: 'dcsc_search', collection: 'products', context: ctx.locale,
     arguments: { kind: 'serviceProducts', query: args.query, solutionMode: solution.solutionMode },
     offset: args.offset ?? 0, limit: args.limit ?? 15, path: args.path,
     expectedCatalogFingerprint: args.expectedCatalogFingerprint,
     items: products.map(({ withdrawn, ...product }) => ({ ...product, ...(withdrawn ? { withdrawn } : {}) })),
-    base: { solutionMode: solution.solutionMode, total: products.length, page: { total: products.length } },
+    base: { solutionMode: solution.solutionMode, total: products.length },
   });
 }
 
@@ -158,7 +162,7 @@ async function searchSoftware(rt: Runtime, args: SearchVariant<'software'>) {
       code: feature.code, description: feature.description, path: feature.path, unitPrice: feature.unitPrice,
     })),
     base: { productCode, mode, solutionMode: solution.solutionMode,
-      ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length, page: { total: features.length } },
+      ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length },
   });
 }
 
@@ -185,13 +189,12 @@ async function searchProducts(rt: Runtime, args: SearchVariant<'products'>) {
       code: h.code,
       type: h.type,
       description: h.description,
-      path: h.path.join(' > '),
-      ...(h.price !== undefined ? { listPrice: h.price } : {}),
+      ...(h.price !== undefined && h.price !== PLACEHOLDER_PRICE ? { listPrice: h.price } : {}),
       ...(h.withdrawn ? { withdrawn: true } : {}),
       availableIn: availability.get(h.code.toUpperCase()) ?? [],
     })),
     base: { solutionMode: solution.solutionMode, currency: ctx.locale.currency, country: ctx.locale.country,
-      total: page.total, page: { total: page.total } },
+      total: page.total },
   });
 }
 
@@ -232,24 +235,9 @@ async function searchParts(rt: Runtime, args: SearchVariant<'parts'>) {
     expectedCatalogFingerprint: args.expectedCatalogFingerprint,
     items,
     base: {
-      query: keyword,
-      mode,
       solutionMode: solution.solutionMode,
       ...pricingContext(rt.locale.country, rt.locale.currency),
-      page: {
-        offset,
-        limit,
-        itemsInFetchedResponse: items.length,
-        source: 'GET /api/findpart',
-        upstreamCompleteness: 'unknown',
-        upstreamContract: 'single-response-array',
-        upstreamPagination: 'none-reported',
-        continuationScope: 'local-snapshot',
-      },
-      scope:
-        'Website-equivalent lookup: Lenovo returns one array and the website paginates it client-side. ' +
-        'Lenovo reports no total or cursor, so upstream exhaustiveness is unknown. If an expected part is missing, ' +
-        'retry its exact code or a narrower keyword; use kind "products" for configurable systems.',
+      fetched: items.length,
     },
   });
   if (!args.includeSupplyStatus) return projected;
@@ -265,13 +253,13 @@ async function preconfiguredCodes(rt: Runtime, args: SearchVariant<'preconfigure
     offset: args.offset ?? 0, limit: args.limit ?? 50, path: args.path,
     expectedCatalogFingerprint: args.expectedCatalogFingerprint,
     items: result.lfoCodes.map((code) => ({ code })),
-    base: { total: result.lfoCodes.length, page: { total: result.lfoCodes.length } },
+    base: { total: result.lfoCodes.length },
   });
 }
 
 async function searchSids(rt: Runtime, args: SearchVariant<'sids'>) {
   const categoryId = requireArg(args.categoryId, 'categoryId', 'sids');
-  const pageSize = args.limit ?? SID_PAGE_DEFAULT;
+  const pageSize = Math.min(args.limit ?? SID_PAGE_DEFAULT, SID_PAGE_MAX);
   const offset = args.offset ?? 0;
   const pageIndex = Math.floor(offset / pageSize) + 1;
   const skip = offset - (pageIndex - 1) * pageSize;
@@ -377,6 +365,9 @@ export async function categoryInfo(rt: Runtime, args: CategoryArgs): Promise<unk
     };
     return boundedRaw('dcsc_category', { ...query, ...(limit !== undefined ? { limit } : {}) }, trimmed, paging);
   }
+  if (args.kind === 'conditions' || args.kind === 'products') requireArg(args.categoryId, 'categoryId', args.kind);
+  if (args.kind === 'productFunctions' || args.kind === 'displayOrders' || args.kind === 'staticFeatures') requireArg(args.ctoCode, 'ctoCode', args.kind);
+  if (args.kind === 'staticFeatures') requireArg(args.tab, 'tab', args.kind);
   const params: Record<string, unknown> = {
     ...('categoryId' in args ? { categoryId: args.categoryId } : {}),
     ...('ctoCode' in args ? { ctoCode: args.ctoCode } : {}),

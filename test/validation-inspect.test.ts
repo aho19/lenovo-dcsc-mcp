@@ -103,22 +103,22 @@ describe('saved validation inspection', () => {
     const { service, session, send } = setup();
     await service.validate(session.id, service.newCtx());
     type Reply = { isError?: boolean; content: Array<{ text: string }> };
-    let handler!: (args: { session: string; view: { kind: string; jobId?: string; path: string[]; offset: number; limit: number } }) => Promise<Reply>;
+    let handler!: (args: { session: string; view: string; jobId?: string; path: string[]; offset: number; limit: number }) => Promise<Reply>;
     registerSessionTools({ registerTool(name: string, _config: unknown, fn: typeof handler) { if (name === 'dcsc_workspace_get') handler = fn; } } as unknown as McpServer, service);
-    const args = { session: session.workspaceId, view: { kind: 'validation', path: [], offset: 0, limit: 20 } };
+    const args = { session: session.workspaceId, view: 'validation', path: [], offset: 0, limit: 20 };
     const list = JSON.parse((await handler(args)).content[0]!.text);
     const next = list.items[0].value.next;
     expect(next.tool).toBe('dcsc_workspace_get');
     const detail = await handler({ ...args, ...next.arguments });
     expect(detail.isError).not.toBe(true);
     expect(Buffer.byteLength(detail.content[0]!.text)).toBeLessThan(8000);
-    expect((await handler({ ...args, view: { ...args.view, jobId: 'foreign' } })).isError).toBe(true);
+    expect((await handler({ ...args, jobId: 'foreign' })).isError).toBe(true);
     expect(send).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('bounded validation result projection', () => {
-  it('preserves the real tool local info count when its response is compacted', async () => {
+  it('counts local info messages without listing them', async () => {
     const { service, session } = setup();
     session.raw.expansionMessages = Array.from({ length: 30 }, (_, index) => ({
       type: 'info',
@@ -138,11 +138,9 @@ describe('bounded validation result projection', () => {
     expect(JSON.parse(reply.content[0]!.text)).toMatchObject({
       status: 'valid',
       isValid: true,
-      localErrorCount: 0,
-      localWarningCount: 0,
-      localInfoCount: 30,
-      compacted: true,
+      counts: { localInfo: 30 },
     });
+    expect(reply.content[0]!.text).not.toContain('Informational local diagnostic');
   });
 
   it('keeps a complete small result unchanged', () => {
@@ -153,196 +151,43 @@ describe('bounded validation result projection', () => {
     expect(projectValidationToolResult(full, { session: 'ws', jobId: 'job' })).toBe(full);
   });
 
-  it('bounds a captured terminal-invalid shape and exposes every diagnostic through executable paths', () => {
-    const messages = Array.from({ length: 21 }, (_, index) => ({
-      severity: 'error',
-      code: `B923-${index}`,
-      message: index === 0
-        ? `Derive Table B923-7D73-VGA_FILLER: ${'😀缺少处理器 '.repeat(500)}`
-        : `Captured manufacturing rule ${index + 1} failed: ${'evidence '.repeat(45)}`,
-    }));
-    const localDiagnostics = Array.from({ length: 7 }, (_, index) => ({
-      severity: index === 0 ? 'error' : 'warning',
-      message: `Local configuration diagnostic ${index}: ${'detail '.repeat(55)}`,
-      configurationId: 'US__server',
-      sourcePath: `$.tabs[0].subTabs[0].errors[${index}]`,
-    }));
-    const headroom = Array.from({ length: 12 }, (_, configurationIndex) => ({
-      configuration: `sess_server_${configurationIndex}`, productCode: '7D73CTO1WW',
-      constraints: Array.from({ length: 18 }, (_, index) => ({
-        name: `Constraint ${index}`, used: index, capacity: 16, breached: index > 15, unit: 'Slots',
-      })),
-      breached: ['Constraint 16', 'Constraint 17'],
-    }));
-    const full = {
-      session: 'ws', workspaceId: 'ws', source: 'lmc_validation',
-      status: 'invalid', isValid: false, terminal: true,
-      jobId: 'job', payloadSha256: 'a'.repeat(64), validatedRevision: 3,
-      stale: false, freshValidationRequired: false,
-      validatedScope: { scope: 'workspace', configurations: 2, racksInSolution: 1,
-        racksValidated: 1, covers: '2 configuration(s) and 1 rack(s).' },
-      errorCount: 21, warningCount: 0, infoCount: 2,
-      localErrorCount: 1, localWarningCount: 6,
-      messages, localDiagnostics, headroom,
-      lmc: { buildEntityNumber: 'BUILD', uuid: 'uuid', lmcURL: 'https://example.invalid/lmc/' },
-      rackDataOmitted: false,
-      next: 'Inspect the server and local diagnostics, correct the configuration, then validate again.',
-    };
-    expect(Buffer.byteLength(JSON.stringify(full, null, 2))).toBeGreaterThan(8_000);
+  const job = { session: 'ws', jobId: 'job' };
+  const inspect = (path: string[]) => ({ tool: 'dcsc_workspace_get', arguments: {
+    session: 'ws', view: 'validation', jobId: 'job', path, offset: 0, limit: 20 } });
 
-    const compact = projectValidationToolResult(full, { session: 'ws', jobId: 'job' });
-    expect(Buffer.byteLength(JSON.stringify(compact, null, 2))).toBeLessThan(8_000);
-    expect(compact).toMatchObject({
-      status: 'invalid', isValid: false, jobId: 'job', payloadSha256: 'a'.repeat(64),
-      validatedRevision: 3, stale: false, freshValidationRequired: false,
-      errorCount: 21, localErrorCount: 1, compacted: true,
-      pages: {
-        messages: { total: 21, inspect: { tool: 'dcsc_workspace_get', arguments: {
-          session: 'ws', jobId: 'job', path: ['report', 'messages'], offset: 0, limit: 20,
-        } } },
-        localDiagnostics: { total: 7 },
-        headroom: { total: 12 },
-      },
-      headroomReturned: 3,
-    });
-    expect(Array.from((compact['messages'] as Array<{ message: string }>)[0]!.message).length)
-      .toBeLessThanOrEqual(281);
-    expect(JSON.stringify(compact)).not.toContain('😀缺少处理器 '.repeat(100));
+  it('previews an oversized invalid verdict and points to every message in the saved job', () => {
+    const messages = Array.from({ length: 21 }, (_, index) => ({ severity: 'error', code: `B923-${index}`,
+      message: index === 0 ? `Derive Table B923: ${'😀缺少处理器 '.repeat(500)}` : `Rule ${index} failed: ${'evidence '.repeat(45)}` }));
+    const localDiagnostics = Array.from({ length: 7 }, (_, index) => ({ severity: 'warning',
+      message: `Local configuration diagnostic ${index}: ${'detail '.repeat(55)}` }));
+    const full = { isValid: false, status: 'invalid', jobId: 'job', counts: { error: 21, localWarning: 7 },
+      messages, localDiagnostics, breached: [{ configuration: 'sess', breached: ['Slots'] }] };
 
-    const saved = { report: { messages }, projection: { localDiagnostics, headroom } };
-    const inspectPath = (path: string[]): unknown => {
-      let offset = 0;
-      const entries: Array<[string, unknown]> = [];
-      for (;;) {
-        const page = projectJsonPage(saved, { tool: 'dcsc_workspace_get', arguments: {
-          session: 'ws', jobId: 'job',
-        }, path, offset, limit: 20 });
-        if (typeof page['text'] === 'string') {
-          let text = page['text'];
-          let next = page['next'] as { arguments: { offset: number } } | undefined;
-          while (next) {
-            const chunk = projectJsonPage(saved, { tool: 'dcsc_workspace_get', arguments: {
-              session: 'ws', jobId: 'job',
-            }, path, offset: next.arguments.offset, limit: 1000 });
-            text += String(chunk['text']);
-            next = chunk['next'] as { arguments: { offset: number } } | undefined;
-          }
-          return text;
-        }
-        for (const item of page['items'] as Array<{
-          key: string; value?: unknown; next?: { arguments: { path: string[] } };
-        }>) {
-          entries.push([item.key, Object.hasOwn(item, 'value')
-            ? item.value
-            : inspectPath(item.next!.arguments.path)]);
-        }
-        const next = page['next'] as { arguments: { offset: number } } | undefined;
-        if (!next) break;
-        offset = next.arguments.offset;
-      }
-      return path.reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], saved) instanceof Array
-        ? entries.map(([, value]) => value)
-        : Object.fromEntries(entries);
-    };
-    for (const [key, expected] of [
-      ['messages', messages], ['localDiagnostics', localDiagnostics], ['headroom', headroom],
-    ] as const) {
-      const page = (compact['pages'] as Record<string, { inspect: { arguments: {
-        path: string[]; offset: number; limit: number;
-      } } }>)[key]!.inspect.arguments;
-      expect(page.offset).toBe(0);
-      expect(page.limit).toBe(20);
-      expect(inspectPath(page.path)).toEqual(expected);
-    }
+    const compact = projectValidationToolResult(full, job);
+    expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(8_000);
+    expect(compact).toMatchObject({ isValid: false, status: 'invalid', counts: { error: 21, localWarning: 7 },
+      breached: full.breached, compacted: true, pages: {
+        messages: { total: 21, inspect: inspect(['report', 'messages']) },
+        localDiagnostics: { total: 7, inspect: inspect(['projection', 'localDiagnostics']) },
+      } });
+    const previews = compact['messages'] as Array<{ code: string; message: string }>;
+    expect(previews.map(entry => entry.code)).toEqual(['B923-0', 'B923-1', 'B923-2']);
+    expect([...previews[0]!.message].length).toBeLessThanOrEqual(281);
   });
 
-  it.each([
-    { status: 'valid', isValid: true, terminal: true, freshValidationRequired: false },
-    { status: 'invalid', isValid: false, terminal: true, freshValidationRequired: false },
-    { status: 'unavailable', isValid: false, terminal: false, freshValidationRequired: true },
-  ])('bounds oversized descriptor fields for $status without losing the saved-job continuation', verdict => {
-    const lmcURL = `https://example.invalid/${'descriptor/'.repeat(1_200)}`;
-    const full = {
-      session: 'ws', workspaceId: 'ws', source: 'lmc_validation',
-      ...verdict,
-      jobId: 'job', payloadSha256: 'a'.repeat(64), validatedRevision: 4,
-      stale: false, messages: [], localDiagnostics: [], headroom: [],
-      lmc: { buildEntityNumber: 'BUILD', uuid: 'uuid', lmcURL },
-    };
-    const compact = projectValidationToolResult(full, { session: 'ws', jobId: 'job' });
-    expect(Buffer.byteLength(JSON.stringify(compact, null, 2))).toBeLessThanOrEqual(7_500);
-    expect(compact).toMatchObject({
-      status: verdict.status, isValid: verdict.isValid, terminal: verdict.terminal,
-      jobId: 'job', payloadSha256: 'a'.repeat(64), validatedRevision: 4,
-      compacted: true,
-      lmc: { buildEntityNumber: 'BUILD', uuid: 'uuid', lmcURLTruncated: true },
-      pages: {
-        savedJob: { inspect: { tool: 'dcsc_workspace_get', arguments: {
-          session: 'ws', jobId: 'job', path: [], offset: 0, limit: 20,
-        } } },
-        lmc: { lmcURL: { total: [...lmcURL].length, inspect: { arguments: {
-          path: ['report', 'lmcURL'],
-        } } } },
-      },
-    });
-  });
-
-  it('preserves a public unavailable warning through its exact saved error path', () => {
-    const warning = `DCSC validation is unavailable: ${'public detail '.repeat(900)}`;
-    const full = {
-      session: 'ws', status: 'unavailable', isValid: false, terminal: false,
-      jobId: 'job', payloadSha256: 'a'.repeat(64), validatedRevision: 4,
-      stale: false, freshValidationRequired: true,
-      messages: [], localDiagnostics: [], headroom: [], warning,
-    };
-    const compact = projectValidationToolResult(full, { session: 'ws', jobId: 'job' });
-    expect(Buffer.byteLength(JSON.stringify(compact, null, 2))).toBeLessThanOrEqual(7_500);
-    expect(compact).toMatchObject({
-      status: 'unavailable', jobId: 'job', warningTruncated: true,
-      pages: { warning: { total: [...warning].length, inspect: { arguments: {
-        path: ['error', 'message'],
-      } } } },
-    });
-    const page = projectJsonPage({ error: { message: warning } }, {
-      tool: 'dcsc_workspace_get', arguments: { session: 'ws', jobId: 'job' },
-      path: ['error', 'message'], offset: 0, limit: 1_000,
-    });
-    expect(page['text']).toBe(warning.slice(0, 1_000));
-  });
-
-  it('falls back with exact verdict counts and saved-job lookup for combined oversized context', () => {
+  it('previews an oversized warning and points to its saved text', () => {
     const warning = `DCSC validation is unavailable: ${'公開された詳細 '.repeat(900)}`;
-    const lmcURL = `https://example.invalid/${'製造検証/'.repeat(2_000)}`;
-    const full = {
-      session: 'ws', workspaceId: 'ws', source: 'lmc_validation',
-      status: 'invalid', isValid: false, terminal: true,
-      jobId: 'job', payloadSha256: 'a'.repeat(64), validatedRevision: 9,
-      stale: false, freshValidationRequired: false,
-      errorCount: 23, warningCount: 17, infoCount: 11,
-      localErrorCount: 7, localWarningCount: 5, localInfoCount: 3,
-      messages: [], localDiagnostics: [], headroom: [],
-      warning,
-      lmc: { buildEntityNumber: '構成'.repeat(1_000), uuid: '識別子'.repeat(1_000), lmcURL },
-      futureContext: { metadata: '追加コンテキスト'.repeat(4_000) },
-    };
-    const compact = projectValidationToolResult(full, { session: 'ws', jobId: 'job' });
-    expect(Buffer.byteLength(JSON.stringify(compact, null, 2))).toBeLessThanOrEqual(7_500);
-    expect(compact).toMatchObject({
-      status: 'invalid', isValid: false, terminal: true, jobId: 'job',
-      payloadSha256: 'a'.repeat(64), validatedRevision: 9,
-      stale: false, freshValidationRequired: false,
-      errorCount: 23, warningCount: 17, infoCount: 11,
-      localErrorCount: 7, localWarningCount: 5, localInfoCount: 3,
-      compacted: true, contextOmitted: true,
-      warningTruncated: true,
-      warningInspect: { tool: 'dcsc_workspace_get', arguments: {
-        session: 'ws', jobId: 'job', path: ['error', 'message'], offset: 0, limit: 20,
-      } },
-      inspectSavedJob: { tool: 'dcsc_workspace_get', arguments: {
-        session: 'ws', jobId: 'job', path: [], offset: 0, limit: 20,
-      } },
-    });
-    expect(compact).not.toHaveProperty('futureContext');
+    const compact = projectValidationToolResult({ isValid: false, status: 'unavailable', jobId: 'job', freshValidationRequired: true, warning }, job);
+    expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(8_000);
+    expect(compact).toMatchObject({ status: 'unavailable', freshValidationRequired: true, compacted: true,
+      pages: { warning: { total: [...warning].length, inspect: inspect(['error', 'message']) } } });
+  });
+
+  it('keeps the verdict when the context alone is oversized', () => {
+    const compact = projectValidationToolResult({ revision: 9, isValid: false, status: 'invalid', jobId: 'job',
+      counts: { error: 23 }, breached: 'x'.repeat(20_000) }, job);
+    expect(compact).toMatchObject({ revision: 9, isValid: false, status: 'invalid', counts: { error: 23 }, contextOmitted: true });
+    expect(compact).not.toHaveProperty('breached');
   });
 });
 
@@ -361,8 +206,8 @@ describe('bounded report navigation', () => {
     }
     expect(codes).toEqual(source.messages.map(message => message.code));
     let text = '';
-    for (let offset = 0; offset < source.explanation.length; offset += 999) {
-      const page = projectJsonPage(source, { ...options, path: ['explanation'], offset, limit: 999 });
+    for (let offset = 0; offset < source.explanation.length; offset += 1000) {
+      const page = projectJsonPage(source, { ...options, path: ['explanation'], offset });
       text += page.text;
       expect(Buffer.byteLength(JSON.stringify(page, null, 2))).toBeLessThan(8000);
     }
@@ -376,7 +221,7 @@ describe('bounded report navigation', () => {
       tool: 'inspect', arguments: { session: 'ws' }, path: ['messages'], offset: 0, limit: 20,
     }) as { items: Array<{ next: { arguments: { path: string[]; limit: number } } }> };
     expect(collection.items[0]!.next.arguments).toMatchObject({
-      path: ['messages', '0'], limit: 1000,
+      path: ['messages', '0'], limit: 20,
     });
     const first = projectJsonPage(source, {
       tool: 'inspect', arguments: { session: 'ws' }, ...collection.items[0]!.next.arguments, offset: 0,

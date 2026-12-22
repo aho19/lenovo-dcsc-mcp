@@ -7,11 +7,6 @@ import { exportZipPath, type ExportZipPath } from './endpoints.js';
 
 export type PartLookupType = 'SOFTWARE' | 'SERVICE' | 'HARDWARE';
 export type PartLookupMode = 'CTO' | 'LFO';
-export type PartNextAction =
-  | 'launch_configuration'
-  | 'browse_software_catalog'
-  | 'select_on_product_services'
-  | 'inspect_hardware_catalog';
 
 export interface FindPartsInput {
   keyword: string;
@@ -23,7 +18,6 @@ export interface PartLookupHit {
   code: string;
   description: string;
   type: string;
-  nextAction: PartNextAction;
   /** Complete object returned by /findpart. */
   raw: Obj;
 }
@@ -254,7 +248,6 @@ export async function findParts(
             code,
             description: nonBlankString(raw['description']) ?? '',
             type,
-            nextAction: nextAction(type),
             raw,
           } satisfies PartLookupHit,
         ];
@@ -906,13 +899,6 @@ function buildServiceSections(
     });
   }
   return [...sections.values()];
-}
-
-function nextAction(type: string): PartNextAction {
-  if (type === 'SOFTWARE') return 'browse_software_catalog';
-  if (type === 'SERVICE') return 'select_on_product_services';
-  if (type === 'CTO' || type === 'LFO') return 'launch_configuration';
-  return 'inspect_hardware_catalog';
 }
 
 function uniqueByCode<T extends { code: string }>(items: T[], code: string, kind: string): T {

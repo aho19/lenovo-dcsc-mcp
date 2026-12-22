@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { isolatedChildEnv } from './lib/isolated-runtime.js';
+import { optionRows } from './parity/continuations.js';
 
 interface Outcome {
   json: unknown;
@@ -176,7 +177,7 @@ async function main(): Promise<void> {
       projectedSwitch.configurationQuantity === 1,
     JSON.stringify(projectedSwitch ?? summaryResult.json).slice(0, 220));
 
-    const layoutResult = await track('dcsc_workspace_get', { session: workspace, view: { kind: 'layout' } });
+    const layoutResult = await track('dcsc_workspace_get', { session: workspace, view: 'layout' });
     const layoutJson = layoutResult.json as {
       unracked?: Array<{ session?: string; code?: string }>;
       totals?: { rawNonRackArea?: number; configurations?: number };
@@ -240,14 +241,14 @@ async function main(): Promise<void> {
 
   // --- discovery -----------------------------------------------------------
   const settings = await track('dcsc_settings_get', {});
-  const modeList = (settings.json as { solutionModes?: Array<{ mode: string; masterSlices: string[] }> }).solutionModes;
+  const modeList = (settings.json as { solutionModes?: Array<{ mode: string; description?: string }> }).solutionModes;
   check(
-    'dcsc_settings_get returns solution modes with slices',
-    Array.isArray(modeList) && modeList.length > 0 && (modeList[0]?.masterSlices?.length ?? 0) > 0,
+    'dcsc_settings_get returns solution modes',
+    Array.isArray(modeList) && modeList.length > 0 && !!modeList[0]?.mode,
     JSON.stringify(settings.json).slice(0, 120),
   );
 
-  const browse = await track('dcsc_search', { search: { kind: 'tree' } });
+  const browse = await track('dcsc_search', { kind: 'tree' });
   const browseTop = browse.json as { categories?: Array<{ name: string }> };
   check(
     'dcsc_search tree lists root categories',
@@ -255,7 +256,7 @@ async function main(): Promise<void> {
     JSON.stringify(browse.json).slice(0, 120),
   );
 
-  const browseDeep = await track('dcsc_search', { search: { kind: 'tree', categoryPath: ['Servers'] } });
+  const browseDeep = await track('dcsc_search', { kind: 'tree', categoryPath: ['Servers'] });
   const deep = browseDeep.json as { path?: string[]; categories?: unknown[] };
   check(
     'dcsc_search tree descends a level',
@@ -263,7 +264,7 @@ async function main(): Promise<void> {
     JSON.stringify(deep).slice(0, 150),
   );
 
-  const broadCto = await track('dcsc_search', { search: { kind: 'products', query: 'ThinkSystem', type: 'CTO', limit: 1 } });
+  const broadCto = await track('dcsc_search', { kind: 'products', query: 'ThinkSystem', type: 'CTO', limit: 1 });
   const broadCtoHits = (broadCto.json as { products: Array<{ code: string }> }).products;
   check('dcsc_search products finds CTO', broadCtoHits.length > 0, 'no hits');
   const ctoNext = await followContinuation('dcsc_search', broadCto);
@@ -275,12 +276,12 @@ async function main(): Promise<void> {
       `first=${broadCtoHits.map((p) => p.code).join(',')} next=${nextHits.map((p) => p.code).join(',')}`,
     );
   }
-  const cto = await track('dcsc_search', { search: { kind: 'products', query: 'SR630 V3', type: 'CTO', limit: 3 } });
+  const cto = await track('dcsc_search', { kind: 'products', query: 'SR630 V3', type: 'CTO', limit: 3 });
   const ctoHits = (cto.json as { products: Array<{ code: string }> }).products;
   check('dcsc_search products finds the rack-server fixture', ctoHits.length > 0, 'no SR630 V3 hit');
 
   // LFO is an entirely separate endpoint family and had never been exercised.
-  const lfo = await track('dcsc_search', { search: { kind: 'products', query: 'ThinkSystem', type: 'LFO', limit: 5 } });
+  const lfo = await track('dcsc_search', { kind: 'products', query: 'ThinkSystem', type: 'LFO', limit: 5 });
   const lfoHits = (lfo.json as { products: Array<{ code: string; description: string }> }).products;
   check('dcsc_search products finds LFO', lfoHits.length > 0, 'no LFO products in catalog');
 
@@ -292,13 +293,13 @@ async function main(): Promise<void> {
     workspace: string;
     revision: number;
     totalPrice: number;
-    constraints: unknown[];
+    constraints: Record<string, string>;
     priceType: string;
   };
   const session = summary.session;
   check('dcsc_launch returns a session', typeof session === 'string' && session.length > 0, '');
   check('dcsc_launch stamps priceType LIST', summary.priceType === 'LIST', String(summary.priceType));
-  check('dcsc_launch reports constraints', summary.constraints.length > 0, 'no constraints');
+  check('dcsc_launch reports constraints', Object.keys(summary.constraints).length > 0, 'no constraints');
 
   const info = await track('dcsc_workspace_get', { session });
   check(
@@ -347,19 +348,16 @@ async function main(): Promise<void> {
     limit: 3,
     offset: 0,
   });
-  const p1 = page1.json as {
-    page: { total: number; offset: number };
-    options: Array<{ code: string }>;
-    next?: { tool: string; arguments: Record<string, unknown> };
-  };
+  const p1 = { options: optionRows(page1.json as Record<string, unknown>),
+    next: (page1.json as { next?: { tool: string; arguments: Record<string, unknown> } }).next };
   const page2 = await followContinuation('dcsc_configuration_get', page1);
-  const p2 = (page2?.json ?? {}) as { options?: Array<{ code: string }> };
+  const p2 = { options: page2 ? optionRows(page2.json as Record<string, unknown>) : [] };
   check(
     'dcsc_configuration_get options paginate without repeating',
     p1.options.length > 0 &&
-      (p2.options?.length ?? 0) > 0 &&
-      !p1.options.some((a) => p2.options?.some((b) => a.code === b.code)),
-    `p1=${p1.options.map((o) => o.code).join(',')} p2=${p2.options?.map((o) => o.code).join(',')}`,
+      p2.options.length > 0 &&
+      !p1.options.some((a) => p2.options.some((b) => a.code === b.code)),
+    `p1=${p1.options.map((o) => o.code).join(',')} p2=${p2.options.map((o) => o.code).join(',')}`,
   );
   check(
     'dcsc_configuration_get options offer a structured next call',
@@ -368,10 +366,10 @@ async function main(): Promise<void> {
   );
 
   const selectedOnly = await track('dcsc_configuration_get', { session, view: 'options', filter: 'selected', limit: 50 });
-  const sel = selectedOnly.json as { options: Array<{ sel?: number }> };
+  const sel = { options: optionRows(selectedOnly.json as Record<string, unknown>) };
   check(
     'dcsc_configuration_get filter=selected returns only selected',
-    sel.options.length > 0 && sel.options.every((o) => (o.sel ?? 0) > 0),
+    sel.options.length > 0 && sel.options.every((o) => Number(o['sel'] ?? 0) > 0),
     `${sel.options.length} options, some unselected`,
   );
 
@@ -379,9 +377,7 @@ async function main(): Promise<void> {
 
   // --- mutation: batch, removal, concurrency -------------------------------
   const memHits = await track('dcsc_configuration_get', { session, view: 'options', query: 'RDIMM', limit: 10 });
-  const memOpt = (memHits.json as { options: Array<{ code: string; sel?: number }> }).options.find(
-    (o) => !o.sel,
-  );
+  const memOpt = optionRows(memHits.json as Record<string, unknown>).find((o) => !o['sel']);
   const cpuOpt = p1.options.find((o) => o.code !== undefined);
 
   const batch = await track('dcsc_configure', {
@@ -676,7 +672,7 @@ async function main(): Promise<void> {
     );
 
     // The layout is only readable here — export cannot carry rack data.
-    const layout = await track('dcsc_workspace_get', { session, view: { kind: 'layout' } });
+    const layout = await track('dcsc_workspace_get', { session, view: 'layout' });
     const layoutJson = layout.json as { rackCount?: number; racks?: unknown };
     check(
       'dcsc_workspace_get layout reads back the placed racks',
@@ -689,7 +685,7 @@ async function main(): Promise<void> {
   check('dcsc_validate returns validation report', !val.isError, JSON.stringify(val.json).slice(0, 120));
   const validation = val.json as { jobId?: string };
   const inspectedValidation = await track('dcsc_workspace_get', {
-    session, view: { kind: 'validation', jobId: validation.jobId } });
+    session, view: 'validation', jobId: validation.jobId });
   check(
     'dcsc_workspace_get validation inspects the saved validation result without rerunning it',
     !inspectedValidation.isError && JSON.stringify(inspectedValidation.json).includes(validation.jobId ?? '__missing__'),
@@ -700,7 +696,7 @@ async function main(): Promise<void> {
     inspectedValidation.bytes <= MAX_TOOL_BYTES,
     `${inspectedValidation.bytes}B`,
   );
-  const validationJobs = await track('dcsc_workspace_get', { session, view: { kind: 'validation' } });
+  const validationJobs = await track('dcsc_workspace_get', { session, view: 'validation' });
   check(
     'dcsc_workspace_get validation lists the just-completed job',
     !validationJobs.isError && JSON.stringify(validationJobs.json).includes(validation.jobId ?? '__missing__'),
@@ -874,7 +870,7 @@ async function main(): Promise<void> {
       const lfoBom = await track('dcsc_configuration_get', { session: lfoSession, view: 'selections' });
       check(
         'LFO configuration has selections',
-        ((lfoBom.json as { selections?: unknown[] }).selections?.length ?? 0) > 0,
+        optionRows(lfoBom.json as Record<string, unknown>).length > 0,
         'no selections',
       );
       // LFO has its own endpoint family for mutation AND export; routing an
@@ -885,7 +881,7 @@ async function main(): Promise<void> {
         filter: 'selected',
         limit: 5,
       });
-      const lfoSel = (lfoOpts.json as { options: Array<{ code: string }> }).options;
+      const lfoSel = optionRows(lfoOpts.json as Record<string, unknown>);
       check('LFO session lists options', lfoSel.length > 0, 'no options');
 
       const lfoExport = await track('dcsc_export', {
@@ -906,12 +902,12 @@ async function main(): Promise<void> {
   }
 
   // --- standalone software and product-bound services ---------------------
-  const parts = await track('dcsc_search', { search: {
+  const parts = await track('dcsc_search', {
     kind: 'parts',
     query: 'ThinkSystem',
     types: ['HARDWARE', 'SOFTWARE', 'SERVICE'],
     limit: 50,
-  } });
+  });
   const partRows = (parts.json as { parts?: Array<{ code: string }> }).parts ?? [];
   check('dcsc_search parts returns a bounded fifty-row page', partRows.length > 0 && partRows.length <= 50,
     JSON.stringify(parts.json).slice(0, 160));
@@ -998,14 +994,14 @@ async function main(): Promise<void> {
         refresh: true,
       });
       const afterSoftwareRefresh = await track('dcsc_workspace_get', {
-        session: softwareWorkspace, view: { kind: 'baskets', basket: 'software' } });
+        session: softwareWorkspace, view: 'baskets', basket: 'software' });
       check(
         'dcsc_launch software refresh keeps the catalog without clearing the basket',
         !refreshedSoftware.isError && !afterSoftwareRefresh.isError &&
           (afterSoftwareRefresh.json as { selections?: unknown[] }).selections?.length === 1,
         JSON.stringify(afterSoftwareRefresh.json).slice(0, 180),
       );
-      const softwareInspect = await track('dcsc_workspace_get', { session: softwareWorkspace, view: { kind: 'baskets' } });
+      const softwareInspect = await track('dcsc_workspace_get', { session: softwareWorkspace, view: 'baskets' });
       check('dcsc_workspace_get baskets reads the basket', !softwareInspect.isError, JSON.stringify(softwareInspect.json).slice(0, 160));
       const softwareExport = await track('dcsc_export', {
         kind: 'reports',
@@ -1191,12 +1187,10 @@ async function main(): Promise<void> {
   const fabric = await track('dcsc_network_get', { collection: 'topologies', limit: 1 });
   const topologyRows = (fabric.json as {
     items?: Array<{ id: string; shortName: string }>;
-    collections?: Record<string, number>;
   }).items ?? [];
   check(
-    'dcsc_network_get pages topologies and inventories all collections',
-    topologyRows.length === 1 &&
-      Object.values((fabric.json as { collections?: Record<string, number> }).collections ?? {}).some((n) => n > 0),
+    'dcsc_network_get pages topologies',
+    topologyRows.length === 1 && ((fabric.json as { total?: number }).total ?? 0) > 1,
     JSON.stringify(fabric.json).slice(0, 160),
   );
   if ((fabric.json as { next?: unknown }).next !== undefined) {
@@ -1220,7 +1214,7 @@ async function main(): Promise<void> {
   }).items ?? [];
   check('dcsc_network_get lists network types', networkTypes.length > 0, JSON.stringify(networkCatalog.json).slice(0, 160));
 
-  const svcCats = await track('dcsc_category', { category: { kind: 'services' } });
+  const svcCats = await track('dcsc_category', { kind: 'services' });
   check('dcsc_category services responds', !svcCats.isError, JSON.stringify(svcCats.json).slice(0, 120));
 
   const referenceCatalog = await track('dcsc_reference_solutions', { view: 'categories', limit: 5 });
@@ -1239,9 +1233,13 @@ async function main(): Promise<void> {
     if (member) {
       const loaded = await track('dcsc_launch', { mode: 'unconfigured', session: member.session, expectedRevision: referenceWorkspace.revision });
       check('Unconfigured catalog loads', !loaded.isError, JSON.stringify(loaded.json).slice(0, 160));
+      const unconfiguredSection = 'unconfigured.unconfigured-memory';
+      const offered = await track('dcsc_configuration_get', { session: member.session, view: 'options', section: unconfiguredSection, limit: 1 });
+      const code = (offered.json as { options?: Record<string, Array<{ code: string }>> }).options?.[unconfiguredSection]?.[0]?.code;
+      check('Unconfigured section lists its options', !!code, JSON.stringify(offered.json).slice(0, 160));
       const edited = await track('dcsc_configure', { session: member.session,
         expectedRevision: (loaded.json as { revision?: number }).revision,
-        changes: [{ section: 'UNCONFIGURED_COMMVAULT_SOFTWARE', code: '7S1M004HWW', quantity: 4 }] });
+        changes: [{ section: unconfiguredSection, code: code ?? '', quantity: 4 }] });
       check('Unconfigured selection edit commits', !edited.isError, JSON.stringify(edited.json).slice(0, 160));
       const pci = await track('dcsc_wizard_get', { session: member.session, wizard: 'pci' });
       const savedPci = await track('dcsc_wizard_set', { session: member.session, wizard: 'pci',
@@ -1437,11 +1435,11 @@ async function main(): Promise<void> {
       JSON.stringify(storageLaunch.json).slice(0, 160));
     if (storageTarget.session && storageTarget.workspace) {
       const hbaOptions = await track('dcsc_configuration_get', { session: storageTarget.session, view: 'options', query: 'ATZV' });
-      const hba = (hbaOptions.json as { options?: Array<{ code: string; sectionId: string }> }).options?.find(option => option.code === 'ATZV');
-      check('storage HBA has a directly usable discovery target', !!hba?.sectionId, JSON.stringify(hbaOptions.json).slice(0, 160));
+      const hba = optionRows(hbaOptions.json as Record<string, unknown>).find(option => option['code'] === 'ATZV');
+      check('storage HBA has a directly usable discovery target', !!hba?.['section'], JSON.stringify(hbaOptions.json).slice(0, 160));
       if (hba) {
         const selected = await track('dcsc_configure', { session: storageTarget.session,
-          changes: [{ section: hba.sectionId, code: hba.code, quantity: 1 }] });
+          changes: [{ section: hba['section'], code: hba['code'], quantity: 1 }] });
         check('storage HBA edit succeeds', !selected.isError, JSON.stringify(selected.json).slice(0, 160));
       }
       const storageRack = await track('dcsc_rack_add', { session: storageTarget.workspace, rackCode: '7D6DCTO1WW' });
@@ -1592,7 +1590,7 @@ async function main(): Promise<void> {
   check('dcsc_basket_set hardware select creates standalone workspace', !hwAdd.isError, JSON.stringify(hwAdd.json).slice(0, 160));
   const hwWs = (hwAdd.json as { session?: string }).session;
   if (hwWs) {
-    const hwInspect = await track('dcsc_workspace_get', { session: hwWs, view: { kind: 'baskets', basket: 'hardware' } });
+    const hwInspect = await track('dcsc_workspace_get', { session: hwWs, view: 'baskets', basket: 'hardware' });
     check('dcsc_workspace_get baskets reports hardware selections', !hwInspect.isError, JSON.stringify(hwInspect.json).slice(0, 160));
     const hwQty = await track('dcsc_basket_set', { session: hwWs, basket: 'hardware', action: 'setQuantity', code: '4X77A08621', quantity: 3 });
     check('dcsc_basket_set hardware setQuantity updates total', !hwQty.isError, JSON.stringify(hwQty.json).slice(0, 160));
@@ -1605,16 +1603,16 @@ async function main(): Promise<void> {
   const paritySession = (parityLaunch.json as { session?: string }).session;
   const parityWs = (parityLaunch.json as { workspace?: string }).workspace;
   if (paritySession) {
-    const qSids = await track('dcsc_search', { search: { kind: 'sids', categoryId: 'STG@Servers@Rack Server', offset: 0, limit: 5 } });
+    const qSids = await track('dcsc_search', { kind: 'sids', categoryId: 'STG@Servers@Rack Server', offset: 0, limit: 5 });
     check('dcsc_search sids queries category SIDs', !qSids.isError, JSON.stringify(qSids.json).slice(0, 160));
 
     const autoFix = await track('dcsc_auto_fix', { session: paritySession });
     check('dcsc_auto_fix applies candidate derivations', !autoFix.isError, JSON.stringify(autoFix.json).slice(0, 160));
 
-    const specCat = await track('dcsc_search', { search: { kind: 'specialty', catalog: 'lvr', limit: 2 } });
+    const specCat = await track('dcsc_search', { kind: 'specialty', catalog: 'lvr', limit: 2 });
     check('dcsc_search specialty browses specialty inventory', !specCat.isError, JSON.stringify(specCat.json).slice(0, 160));
 
-    const featDetails = await track('dcsc_configuration_get', { session: paritySession, view: 'features', codes: ['CA0Z'], upstream: true });
+    const featDetails = await track('dcsc_configuration_get', { session: paritySession, view: 'features', codes: ['CA0Z'], supply: true });
     check('dcsc_configuration_get features fetches rich specs', !featDetails.isError, JSON.stringify(featDetails.json).slice(0, 160));
 
     const subtabRec = await track('dcsc_configuration_get', { session: paritySession, view: 'recommendations', recommendation: 'subtab' });
@@ -1629,6 +1627,10 @@ async function main(): Promise<void> {
     const vlhA = await track('dcsc_vlh_get', { code: '7D73CTO1WW' });
     check('dcsc_vlh_get returns physical specifications', !vlhA.isError, JSON.stringify(vlhA.json).slice(0, 160));
 
+    const vlhExport = await track('dcsc_vlh_set', { items: [{ description: 'New Item' }], fileName: 'conformance-vlh' });
+    check('dcsc_vlh_set exports a VLH file', !vlhExport.isError && ((vlhExport.json as { bytes?: number }).bytes ?? 0) > 0,
+      JSON.stringify(vlhExport.json).slice(0, 160));
+
     if (parityWs) {
       const vcProd = await track('dcsc_virtual_container_get', { session: parityWs, check: 'compatibleProducts' });
       check('dcsc_virtual_container_get discovers products', !vcProd.isError, JSON.stringify(vcProd.json).slice(0, 160));
@@ -1637,10 +1639,10 @@ async function main(): Promise<void> {
       check('dcsc_virtual_container_get checks update rules', !vcRules.isError, JSON.stringify(vcRules.json).slice(0, 160));
     }
 
-    const catDetail = await track('dcsc_category', { category: { kind: 'detail', categoryId: 'STG@Servers@Rack Server', limit: 2 } });
+    const catDetail = await track('dcsc_category', { kind: 'detail', categoryId: 'STG@Servers@Rack Server', limit: 2 });
     check('dcsc_category detail discovers sub-category detail', !catDetail.isError, JSON.stringify(catDetail.json).slice(0, 160));
 
-    const ctoLfoCodes = await track('dcsc_search', { search: { kind: 'preconfigured', limit: 5 } });
+    const ctoLfoCodes = await track('dcsc_search', { kind: 'preconfigured', limit: 5 });
     check('dcsc_search preconfigured lists filtered product codes', !ctoLfoCodes.isError, JSON.stringify(ctoLfoCodes.json).slice(0, 160));
 
     const rackRule = await track('dcsc_rack_position_rule', {

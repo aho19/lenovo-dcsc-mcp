@@ -22,6 +22,8 @@ export const CAPTURE_EXPORT_FORMS = `
 export const auditForms = (page: Page): Promise<CapturedForm[]> =>
   page.evaluate(() => (globalThis as unknown as { __dcscAuditForms?: CapturedForm[] }).__dcscAuditForms ?? []);
 
+const EXPORT_SUBMIT_MS = 30_000;
+
 /** Exports XML (or every offered type) through the summary Export dialog and returns the form it posted plus the archive it produced. */
 export async function captureBrowserExport(page: Page, out: string, name: string, options: { allTypes?: boolean; archiveName?: string } = {}) {
   await (await visible(page.getByRole('button', { name: 'Export' }), 'Export button')).evaluate(element => (element as HTMLElement).click());
@@ -42,8 +44,11 @@ export async function captureBrowserExport(page: Page, out: string, name: string
   if (await filename.count()) await filename.fill(name);
   const before = (await auditForms(page)).length;
   await page.locator('button.ant-btn-primary').filter({ hasText: /^Save$/ }).last().click();
-  await page.waitForTimeout(800);
-  const form = (await auditForms(page)).slice(before).find(candidate => candidate.path.includes('/export_zip'));
+  const submittedForm = async () => (await auditForms(page)).slice(before).find(candidate => candidate.path.includes('/export_zip'));
+  let form = await submittedForm();
+  for (const deadline = Date.now() + EXPORT_SUBMIT_MS; !form && Date.now() < deadline; form = await submittedForm()) {
+    await page.waitForTimeout(200);
+  }
   assert(form, `${name}: browser did not submit its export form.`);
   const response = await page.context().request.post(form.path, { form: form.fields, timeout: 120_000 });
   assert(response.ok(), `${name}: browser export returned HTTP ${response.status()}.`);

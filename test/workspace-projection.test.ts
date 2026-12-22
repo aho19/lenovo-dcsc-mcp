@@ -88,12 +88,8 @@ describe('bounded workspace projections', () => {
     expect(jsonBytes(summary)).toBeLessThanOrEqual(PAGE_BYTE_BUDGET);
     expect(jsonBytes(layout)).toBeLessThanOrEqual(PAGE_BYTE_BUDGET);
     expect(summary['totals']).toEqual({
-      configurations: 120, racks: 70, rackItems: 140, rackErrors: 6,
-      unracked: 50, cables: 240, floorItems: 70, powerSelections: 70, storageNetworks: 0,
-      cloneDependency: 0, cloneDependencyColor: 0,
-      rawRackArea: 0, rawNonRackArea: 0, layoutErrors: 0,
-      rawConnections: 0, autoConnectMessageGroups: 0, autoConnectMessages: 0,
-      standaloneSoftware: 0, integrityWarnings: 40,
+      configurations: 120, racks: 70,
+      unracked: 50, cables: 240, floorItems: 70, powerSelections: 70, integrityWarnings: 40,
     });
     expect(layout['totals']).toEqual(summary['totals']);
     expect((summary['configurations'] as unknown[]).length).toBeGreaterThan(0);
@@ -102,8 +98,8 @@ describe('bounded workspace projections', () => {
       itemCount: 2,
     });
     expect((layout['stabilityWarning'] as string)).toContain('and 4 more');
-    expect((summary['pages'] as Record<string, { inspect: { arguments: Record<string, unknown> } }>).cables!.inspect.arguments)
-      .toEqual({ session: 'workspace-large', path: ['cables'], offset: 0, limit: 20 });
+    expect(summary['inspect']).toEqual({ tool: 'dcsc_workspace_get',
+      arguments: { session: 'workspace-large', path: [], offset: 0, limit: 20 } });
   });
 
   it('preserves complete small layouts and prices an independent software basket', () => {
@@ -119,8 +115,7 @@ describe('bounded workspace projections', () => {
     const layout = projectWorkspaceLayout(ws, projectionOptions);
     const rack = (layout['racks'] as Array<Record<string, unknown>>)[0]!;
     expect(rack).toMatchObject({
-      itemCount: 2, itemsReturned: 2, itemsComplete: true,
-      errorCount: 1, errorsReturned: 1, errorsComplete: true,
+      itemCount: 2, errorCount: 1,
     });
     expect(rack['items']).toHaveLength(2);
     expect(rack['errors']).toEqual([
@@ -184,11 +179,10 @@ describe('bounded workspace projections', () => {
     const source = workspaceDetailSource(ws);
     const layout = projectWorkspaceLayout(ws, projectionOptions);
     for (const field of ['cloneDependency', 'cloneDependencyColor']) {
-      expect(layout).toHaveProperty(`pages.${field}.inspect.arguments.path`, [field]);
+      expect(layout).toHaveProperty(`totals.${field}`, 60);
     }
 
-    for (const path of ['configurations', 'racks', 'unracked', 'cables', 'floorItems', 'powerSelections', 'integrityWarnings',
-      'cloneDependency', 'cloneDependencyColor']) {
+    for (const path of Object.keys(layout['totals'] as Record<string, number>)) {
       const expected = source[path] as Record<string, unknown>;
       const keys: string[] = [];
       const values: Record<string, unknown> = {};
@@ -285,7 +279,7 @@ describe('bounded workspace projections', () => {
     });
     expect(jsonBytes(integrity)).toBeLessThanOrEqual(PAGE_BYTE_BUDGET);
     expect(integrity).toMatchObject({ integrityWarningCount: 100 });
-    expect((integrity['integrityWarningsPage'] as { inspect: ContinuationForTest }).inspect.arguments.path)
+    expect((integrity['inspect'] as ContinuationForTest).arguments.path)
       .toEqual(['integrityWarnings']);
   });
 });

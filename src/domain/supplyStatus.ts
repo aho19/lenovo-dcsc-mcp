@@ -16,13 +16,6 @@ export interface SupplyStatusResult {
 
 export type SupplyLevel = 'available' | 'limited' | 'at-risk' | 'constrained' | 'end-of-life' | 'unknown';
 
-export interface SupplySummary {
-  level: SupplyLevel;
-  description: string;
-  /** Per-period levels, present only when they differ from each other. */
-  periods?: Record<string, SupplyLevel>;
-}
-
 const CONSTRAINED = 'Constrained. Availability subject to lead times greater than 8 weeks';
 
 /** The website's supply status legend; DCSC itself returns only the codes. */
@@ -52,20 +45,29 @@ const SUPPLY_STATUS: Record<string, { level: SupplyLevel; description: string }>
   ...Object.fromEntries(Array.from({ length: 11 }, (_, i) => [50 + i, { level: 'constrained', description: CONSTRAINED }])),
 };
 
-/** Meaning of each position in a shippingStatus array; the website shows the last one as the overall status. */
-const SUPPLY_PERIODS = ['week 1', 'week 2', 'weeks 3-4', 'weeks 5-8', 'weeks 9-13', 'next 4 weeks'] as const;
+/** Weeks covered by each position in a shippingStatus array; a sixth entry is the overall status the website shows. */
+const SUPPLY_WEEKS = [[1, 1], [2, 2], [3, 4], [5, 8], [9, 13]] as const;
+/** Codes whose level already says everything their description does. */
+const PLAIN_STATUS_CODES = new Set(['2', '10', '20', '30', ...Array.from({ length: 11 }, (_, i) => String(50 + i))]);
 
-/** Decodes shippingStatus as the website does; undefined when DCSC supplies no complete status. */
-export function summarizeSupply(shippingStatus: readonly string[] | undefined): SupplySummary | undefined {
-  if (shippingStatus?.length !== SUPPLY_PERIODS.length) return undefined;
-  const statuses = shippingStatus.map((code) =>
-    SUPPLY_STATUS[code] ?? { level: 'unknown' as const, description: `Unrecognised DCSC supply status ${code}` });
-  const overall = statuses.at(-1)!;
-  const varies = statuses.some((status) => status.level !== overall.level);
-  return {
-    ...overall,
-    ...(varies ? { periods: Object.fromEntries(SUPPLY_PERIODS.map((period, i) => [period, statuses[i]!.level])) } : {}),
-  };
+/** Decodes shippingStatus as the website does, e.g. `available` or `at-risk (available week 1-2, at-risk week 3-13)`. */
+export function describeSupply(shippingStatus: readonly string[] | undefined): string {
+  if (shippingStatus?.length !== SUPPLY_WEEKS.length + 1) return 'unknown';
+  const levels = shippingStatus.map((code): SupplyLevel => SUPPLY_STATUS[code]?.level ?? 'unknown');
+  const overall = levels.at(-1)!;
+  if (levels.every((level) => level === overall)) {
+    const code = shippingStatus.at(-1)!;
+    const description = PLAIN_STATUS_CODES.has(code) ? undefined : SUPPLY_STATUS[code]?.description ?? `DCSC status ${code}`;
+    return description ? `${overall} (${description})` : overall;
+  }
+  const spans: Array<{ level: SupplyLevel; from: number; to: number }> = [];
+  for (const [i, [from, to]] of SUPPLY_WEEKS.entries()) {
+    const previous = spans.at(-1);
+    if (previous && previous.level === levels[i]) previous.to = to;
+    else spans.push({ level: levels[i]!, from, to });
+  }
+  const weeks = spans.map(({ level, from, to }) => `${level} week ${from === to ? from : `${from}-${to}`}`);
+  return `${overall} (${weeks.join(', ')})`;
 }
 
 export interface FetchEsdInfoInput {

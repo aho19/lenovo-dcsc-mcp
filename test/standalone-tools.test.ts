@@ -176,7 +176,7 @@ describe('standalone MCP tools', () => {
       throw new Error(`Unexpected ${request.path}`);
     });
     const lookup = handler(handlers, 'dcsc_search');
-    let args: Record<string, unknown> | undefined = { search: { kind: 'parts', query: 'catalog', types: ['SOFTWARE'], mode: 'CTO', offset: 0, limit: 50 } };
+    let args: Record<string, unknown> | undefined = { kind: 'parts', query: 'catalog', types: ['SOFTWARE'], mode: 'CTO', offset: 0, limit: 50 };
     const codes: string[] = [];
     let savedContinuation: Record<string, unknown> | undefined;
     while (args) {
@@ -189,7 +189,7 @@ describe('standalone MCP tools', () => {
       args = (result.next as { arguments: Record<string, unknown> } | undefined)?.arguments;
       if (args) {
         savedContinuation ??= args;
-        expect(args['search']).toMatchObject({ query: 'catalog', types: ['SOFTWARE'], offset: codes.length });
+        expect(args).toMatchObject({ query: 'catalog', types: ['SOFTWARE'], offset: codes.length });
       }
     }
     expect(codes).toEqual(parts.map(part => part.code));
@@ -198,15 +198,15 @@ describe('standalone MCP tools', () => {
     const retained = await lookup(savedContinuation!);
     expect(retained.isError).not.toBe(true);
     expect((parse(retained).parts as Array<{ code: string }>)[0]?.code)
-      .toBe(`PART-${String((savedContinuation!['search'] as Record<string, unknown>)['offset'])}`);
+      .toBe(`PART-${String(savedContinuation!['offset'])}`);
     expect(send.mock.calls.filter(([request]) => request.path === '/findpart')).toHaveLength(1);
 
-    const mismatched = await lookup({ search: { ...(savedContinuation!['search'] as Record<string, unknown>), query: 'different catalog' } });
+    const mismatched = await lookup({ ...savedContinuation, query: 'different catalog' });
     expect(mismatched.isError).toBe(true);
     expect(mismatched.content[0]!.text).toContain('catalog or query context changed');
     expect(send.mock.calls.filter(([request]) => request.path === '/findpart')).toHaveLength(2);
 
-    const refreshed = parse(await lookup({ search: { kind: 'parts', query: 'catalog', types: ['SOFTWARE'], mode: 'CTO', offset: 0, limit: 50 } }));
+    const refreshed = parse(await lookup({ kind: 'parts', query: 'catalog', types: ['SOFTWARE'], mode: 'CTO', offset: 0, limit: 50 }));
     expect((refreshed.parts as Array<{ code: string }>)[0]?.code).toBe('PART-1');
     expect(send.mock.calls.filter(([request]) => request.path === '/findpart')).toHaveLength(3);
   });
@@ -225,7 +225,7 @@ describe('standalone MCP tools', () => {
       throw new Error(`Unexpected ${request.path}`);
     });
     const launched = parse(await launchTool(handlers, 'software')({ replace: false }));
-    expect(parse(await handler(handlers, 'dcsc_workspace_get')({ session: launched.session, view: { kind: 'baskets', offset: 0, limit: 20 } })))
+    expect(parse(await handler(handlers, 'dcsc_workspace_get')({ session: launched.session, view: 'baskets', offset: 0, limit: 20 })))
       .toMatchObject({ basket: 'software', session: launched.session, selections: [] });
     const browseTool = handler(handlers, 'dcsc_basket_browse');
     const browse = (args: Record<string, unknown>) => browseTool({ basket: 'software', ...args });
@@ -279,32 +279,22 @@ describe('standalone MCP tools', () => {
     });
 
     const result = parse(
-      await handler(handlers, 'dcsc_search')({ search: { kind: 'parts',
+      await handler(handlers, 'dcsc_search')({ kind: 'parts',
         query: 'lenovo',
         types: ['SOFTWARE', 'SERVICE'],
         mode: 'CTO',
         offset: 0,
         limit: 1,
-      } }),
+      }),
     );
 
     expect(result).toMatchObject({
       account: 'anonymous',
       currency: 'USD',
-      page: {
-        offset: 0,
-        limit: 1,
-        itemsInFetchedResponse: 2,
-        source: 'GET /api/findpart',
-        upstreamCompleteness: 'unknown',
-        upstreamContract: 'single-response-array',
-        upstreamPagination: 'none-reported',
-        continuationScope: 'local-snapshot',
-      },
-      parts: [{ code: 'SW1', nextAction: 'browse_software_catalog' }],
-      next: { tool: 'dcsc_search', arguments: { search: { offset: 1, limit: 1 } } },
+      fetched: 2,
+      parts: [{ code: 'SW1' }],
+      next: { tool: 'dcsc_search', arguments: { offset: 1, limit: 1 } },
     });
-    expect(result.scope).toContain('website paginates it client-side');
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         path: '/findpart',

@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Page } from 'playwright';
 import yauzl from 'yauzl';
 
-import { inspectExportWorkbook, type WorkbookInspection, type WorkbookSheet } from '../lib/xlsx-inspection.js';
+import { inspectExportWorkbook, quotePriceColumn, type WorkbookInspection, type WorkbookSheet } from '../lib/xlsx-inspection.js';
 import { importedConfigurations, object, rows, text, type Obj } from './fabric.js';
 
 export const SOURCE_XML = path.resolve('test/fixtures/parity/xml/one-rack-sr630-v3.xml');
@@ -114,8 +114,9 @@ function firstXmlMember(zipPath: string): Promise<Buffer> {
 
 const rowsWith = (sheet: WorkbookSheet, column: string, value: string) => sheet.rows.filter(row => row.cells[column] === value);
 export function selectedWorkbookLines(workbook: WorkbookInspection, codes: string[]) {
+  const price = quotePriceColumn(workbook);
   return workbook.sheets['Quote']!.rows.filter(row => codes.includes(row.cells['A'] ?? ''))
-    .map(row => ({ code: row.cells['A']!, quantity: row.cells['E'] ?? '', price: row.cells['F'] ?? '' })).sort((left, right) => left.code.localeCompare(right.code));
+    .map(row => ({ code: row.cells['A']!, quantity: row.cells['E'] ?? '', price: row.cells[price] ?? '' })).sort((left, right) => left.code.localeCompare(right.code));
 }
 
 /** Structural checks on an export workbook for the given rack count and power selections. */
@@ -127,9 +128,10 @@ export function assertPowerWorkbook(workbook: WorkbookInspection, source: string
     assert(media.every(item => item.bytes > 0 && item.width !== null && item.width > 0 && item.height !== null && item.height > 0), `${source} ${sheetName} contains an empty or invalid PNG.`);
   }
   const quote = workbook.sheets['Quote']!;
+  const price = quotePriceColumn(workbook);
   const racks = rowsWith(quote, 'A', RACK_CODE).filter(row => /^Rack\s*:/.test(row.cells['C'] ?? ''));
   assert.equal(racks.length, expected.rackCount, `${source} Quote rack count`);
-  assert(racks.every(row => row.cells['E'] === '1.0' && Number(row.cells['F']) > 0), `${source} Quote rack qty/price`);
+  assert(racks.every(row => row.cells['E'] === '1.0' && Number(row.cells[price]) > 0), `${source} Quote rack qty/price`);
   for (const selection of expected.selections) {
     assert(rowsWith(quote, 'A', selection.code).some(row => Number(row.cells['E']) === selection.quantity), `${source} Quote ${selection.code} quantity`);
   }

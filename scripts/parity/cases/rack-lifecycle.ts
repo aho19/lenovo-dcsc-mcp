@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 
-import { inspectExportWorkbook, type WorkbookInspection, type WorkbookSheet } from '../../lib/xlsx-inspection.js';
+import { inspectExportWorkbook, quotePriceColumn, type WorkbookInspection, type WorkbookSheet } from '../../lib/xlsx-inspection.js';
 import type { Json, ParityCase } from '../harness.js';
 import { exportFromWorkspace, ONE_RACK_XML, openWorkspace, RACK_CODE, reimportEnvelope, rows, SERVER_CODE } from '../rackUi.js';
 import { object } from '../softwareSummaryUi.js';
@@ -31,7 +31,7 @@ const rowsWith = (sheet: WorkbookSheet, column: string, value: string) => sheet.
 const positive = (value: string | undefined) => Number((value ?? '').replaceAll(',', '')) > 0;
 const commercialLines = (workbook: WorkbookInspection) => workbook.sheets['Quote']!.rows
   .filter(row => [RACK_CODE, SERVER_CODE].includes(row.cells['A'] ?? '') && /^(Rack|Server)\s*:/.test(row.cells['C'] ?? ''))
-  .map(row => ({ code: row.cells['A'], quantity: row.cells['E'], price: row.cells['F'] })).sort(byJson);
+  .map(row => ({ code: row.cells['A'], quantity: row.cells['E'], price: row.cells[quotePriceColumn(workbook)] })).sort(byJson);
 const diagnosticLines = (workbook: WorkbookInspection) => workbook.sheets['Message History']!.rows
   .filter(row => ['Warning', 'Normal', 'Error'].includes(row.cells['A'] ?? ''))
   .map(row => ({ severity: row.cells['A'], message: row.cells['B'] ?? '', information: row.cells['C'] ?? '' }));
@@ -55,7 +55,7 @@ function workbookFacts(workbook: WorkbookInspection) {
     quote: {
       racks: racks.length, servers: servers.length,
       quantitiesOne: [...racks, ...servers].every(row => row.cells['E'] === '1.0'),
-      pricesPositive: [...racks, ...servers].every(row => positive(row.cells['F'])),
+      pricesPositive: [...racks, ...servers].every(row => positive(row.cells[quotePriceColumn(workbook)])),
       serverCordsQuantityTwo: rowsWith(quote, 'A', '6400').some(row => row.cells['E'] === '2.0'),
     },
     floorRackLocations: rowsWith(workbook.sheets['Floor Report']!, 'A', RACK_CODE).map(row => row.cells['D']).sort(),

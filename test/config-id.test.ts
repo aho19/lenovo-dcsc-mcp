@@ -178,7 +178,7 @@ describe('MCP Tools: SIDs', () => {
 
     const res = await client.callTool({
       name: 'dcsc_search',
-      arguments: { search: { kind: 'sids', categoryId: 'servers', offset: 0, limit: 10 } },
+      arguments: { kind: 'sids', categoryId: 'servers', offset: 0, limit: 10 },
     });
 
     expect(res.isError).toBeFalsy();

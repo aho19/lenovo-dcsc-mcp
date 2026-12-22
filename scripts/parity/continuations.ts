@@ -23,6 +23,17 @@ export function continuation(value: unknown): Continuation {
 export const optionalContinuation = (value: unknown): Continuation | undefined =>
   value === undefined ? undefined : continuation(value);
 
+/** The page of one collection counted in a workspace reply's `totals`. */
+export function collectionLink(reply: Json, name: string): Continuation {
+  assert(Number(object(reply['totals'])[name]) > 0, `The workspace reply counts no ${name}.`);
+  const link = continuation(reply['inspect']);
+  return { ...link, arguments: { ...link.arguments, path: [name] } };
+}
+
+/** The rows of an options reply, each with the id of its section. */
+export const optionRows = (reply: Json): Json[] => Object.entries(object(reply['options']))
+  .flatMap(([section, options]) => array(options).map(option => ({ section, ...object(option) })));
+
 /** Calls a continuation, or a tool with arguments, and yields every page by following `next`. */
 export async function* pages(mcp: Mcp, start: Continuation): AsyncGenerator<Json> {
   let link: Continuation | undefined = start;
@@ -52,15 +63,13 @@ export async function readText(mcp: Mcp, start: Continuation): Promise<string> {
 export async function enumerateIds(mcp: Mcp, tool: string, args: Json, collection: string, idKey: string) {
   const ids: string[] = [];
   let pageCount = 0;
-  let fingerprint: unknown;
   for await (const page of pages(mcp, { tool, arguments: args })) {
     pageCount += 1;
-    fingerprint ??= page['catalogFingerprint'];
     for (const raw of array(page[collection])) {
       const item = object(raw);
       const id = typeof item[idKey] === 'string' ? item[idKey] : await detailField(mcp, continuation(item['detail']), idKey);
       ids.push(String(id));
     }
   }
-  return { ids, pages: pageCount, fingerprint };
+  return { ids, pages: pageCount };
 }

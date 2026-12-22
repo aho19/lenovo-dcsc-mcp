@@ -37,7 +37,6 @@ describe('section-scoped configure acceptance', () => {
       expect(reply.isError).not.toBe(true);
       const body = JSON.parse(reply.content[0]!.text);
       expect(body.notApplied).toBeUndefined();
-      expect(body.partiallyApplied).toBe(false);
       expect(body.applied).toBe(true);
     } finally { await service.close(); }
   });

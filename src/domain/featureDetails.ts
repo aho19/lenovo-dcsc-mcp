@@ -1,19 +1,11 @@
 import type { DcscHttpClient, RequestCtx } from '../http/request.js';
-import { summarizeSupply, type SupplySummary } from './supplyStatus.js';
-
-export interface FeaturePriceDetail {
-  priceTypeId: number;
-  price: number;
-  priceNotAvailable?: boolean | undefined;
-}
+import { describeSupply } from './supplyStatus.js';
 
 export interface UpstreamFeatureDetail {
   code: string;
-  displayCode?: string | undefined;
   category?: string | undefined;
   description: string;
   unitPrice?: number | undefined;
-  prices?: FeaturePriceDetail[] | undefined;
   priceNotAvailable?: boolean | undefined;
   priceNotCredible?: boolean | undefined;
   noCharge?: boolean | undefined;
@@ -22,7 +14,6 @@ export interface UpstreamFeatureDetail {
   announceDate?: string | undefined;
   withdrawnDate?: string | undefined;
   shippingStatus?: string[] | undefined;
-  shipDate?: string | undefined;
   optionCode?: string | undefined;
   productNumber?: string | undefined;
   recommendedFeature?: boolean | undefined;
@@ -87,71 +78,33 @@ export async function fetchUpstreamFeatureDetails(
   return list[0]?.features ?? [];
 }
 
+/** What DCSC adds to a part beyond its option row; flags appear only when set. */
 export interface FeatureSpecSummary {
   code: string;
-  displayCode?: string | undefined;
-  category?: string | undefined;
   description: string;
-  lifecycle: {
-    announceDate?: string | undefined;
-    withdrawnDate?: string | undefined;
-    isWithdrawn: boolean;
-  };
-  supply: Partial<SupplySummary> & {
-    shippingStatus?: string[] | undefined;
-    shipDate?: string | undefined;
-  };
-  commercial: {
-    topChoice: boolean;
-    recommendedFeature: boolean;
-    marketingTag: string[];
-    eccnRestricted: boolean;
-  };
-  pricing: {
-    unitPrice?: number | undefined;
-    prices?: FeaturePriceDetail[] | undefined;
-    specialBid?: boolean | undefined;
-  };
-  attributes?: Record<string, string> | undefined;
+  supply: string;
+  announced?: string;
+  /** Withdrawal date, when one is set. */
+  withdraws?: string;
+  topChoice?: true;
+  recommended?: true;
+  marketingTags?: string[];
+  specialBid?: true;
 }
 
-const FAR_FUTURE = '2999';
+const NO_WITHDRAWAL_YEAR = '2999';
 
-function checkWithdrawn(date?: string): boolean {
-  if (!date || date.startsWith(FAR_FUTURE)) return false;
-  return new Date(date).getTime() < Date.now();
-}
-
-/**
- * Summarizes an upstream feature detail into structured specs.
- */
 export function summarizeFeatureSpec(detail: UpstreamFeatureDetail): FeatureSpecSummary {
+  const hasWithdrawalDate = detail.withdrawnDate && !detail.withdrawnDate.startsWith(NO_WITHDRAWAL_YEAR);
   return {
     code: detail.code,
-    ...(detail.displayCode ? { displayCode: detail.displayCode } : {}),
-    ...(detail.category ? { category: detail.category } : {}),
     description: detail.description,
-    lifecycle: {
-      announceDate: detail.announceDate,
-      withdrawnDate: detail.withdrawnDate,
-      isWithdrawn: checkWithdrawn(detail.withdrawnDate),
-    },
-    supply: {
-      ...summarizeSupply(detail.shippingStatus),
-      shippingStatus: detail.shippingStatus,
-      shipDate: detail.shipDate,
-    },
-    commercial: {
-      topChoice: Boolean(detail.topChoice),
-      recommendedFeature: Boolean(detail.recommendedFeature),
-      marketingTag: Array.isArray(detail.marketingTag) ? detail.marketingTag : [],
-      eccnRestricted: Boolean(detail.eccnRestricted),
-    },
-    pricing: {
-      unitPrice: detail.unitPrice,
-      prices: detail.prices,
-      specialBid: detail.specialBid,
-    },
-    ...(detail.attributeMap ? { attributes: detail.attributeMap } : {}),
+    supply: describeSupply(detail.shippingStatus),
+    ...(detail.announceDate ? { announced: detail.announceDate } : {}),
+    ...(hasWithdrawalDate ? { withdraws: detail.withdrawnDate! } : {}),
+    ...(detail.topChoice ? { topChoice: true } : {}),
+    ...(detail.recommendedFeature ? { recommended: true } : {}),
+    ...(detail.marketingTag?.length ? { marketingTags: detail.marketingTag } : {}),
+    ...(detail.specialBid ? { specialBid: true } : {}),
   };
 }

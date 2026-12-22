@@ -7,6 +7,7 @@ import { readJsonProjection } from '../../lib/read-json-projection.js';
 import { HPC_MODE, connectionsByRole, enumerateNetwork, importedConfigurations, importedGraph, importedSwitchMap,
   object, persistedWorkspace, rows, text, websiteImport } from '../fabric.js';
 import type { ParityCase } from '../harness.js';
+import { collectionLink } from '../continuations.js';
 
 const SOURCE_XML = path.resolve('test/fixtures/parity/xml/manual-cabling-shared-network.xml');
 const ORACLE_PATH = path.resolve('test/fixtures/parity/network-leaf-auto-connect.json');
@@ -71,12 +72,10 @@ export default {
       const accepted = mcp.persistedWorkspaces();
       await mcp.killAndRestart();
       compare('restart-retains-leaf-state', accepted, mcp.persistedWorkspaces());
-      const layout = await mcp.call('dcsc_workspace_get', { session: workspace, view: { kind: 'layout' } });
+      const layout = await mcp.call('dcsc_workspace_get', { session: workspace, view: 'layout' });
       assert.equal(object(layout['totals'])['rawConnections'], expectedConnections.length);
       assert.notEqual(layout['connectionGraphStale'], true, 'Restarted workspace marked the accepted graph stale.');
-      const inspect = object(object(object(layout['pages'])['rawConnections'])['inspect']);
-      const projected = rows(await readJsonProjection((tool, args) => mcp.call(tool, args),
-        { tool: text(inspect['tool']), arguments: object(inspect['arguments']) }, 'array'));
+      const projected = rows(await readJsonProjection((tool, args) => mcp.call(tool, args), collectionLink(layout, 'rawConnections'), 'array'));
       compare('restart-projection-vs-persisted-graph', connectionsByRole(graph, switches), connectionsByRole(projected, switches));
     });
 

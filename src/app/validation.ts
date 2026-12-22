@@ -21,7 +21,7 @@ import { diffConfigurations } from '../model/diff.js';
 import { projectJsonPage } from '../model/pagedJson.js';
 import { mandatoryVerifyConfig, type VerifyMandatorySoftwareResult } from '../domain/mandatorySoftware.js';
 import { buildIndex } from '../model/index.js';
-import { projectSummary } from '../model/project.js';
+import { projectConstraints } from '../model/project.js';
 import { type RequestCtx } from '../http/request.js';
 import type { ConfigSession, WorkspaceSession } from '../model/session.js';
 import type { SolutionContext } from '../config/schema.js';
@@ -237,20 +237,8 @@ function xmlExportOfWorkspace(workspace: WorkspaceSession, solution: SolutionCon
 // node with nothing to say which node, and hides the one row that matters.
 function validationHeadroom(targets: ConfigSession[]) {
   return targets.map((s) => {
-    const constraints = projectSummary({
-      sessionId: s.id,
-      revision: s.revision,
-      raw: s.raw,
-      index: s.index,
-      currency: s.locale.currency,
-      country: s.locale.country,
-      pricedAt: s.pricedAt,
-    }).constraints;
-    const breached = constraints
-      .filter((c): c is typeof c & { breached: true; name: string } =>
-        (c as { breached?: boolean }).breached === true,
-      )
-      .map((c) => c.name);
+    const constraints = projectConstraints(s.raw);
+    const breached = constraints.filter((constraint) => constraint.breached).map((constraint) => constraint.name);
     return {
       configuration: s.id,
       productCode: s.product.code,

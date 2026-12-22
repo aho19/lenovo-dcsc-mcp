@@ -83,7 +83,7 @@ describe('recovery tools for unreadable session sources', () => {
     expect(reply.isError).not.toBe(true);
     expect(Buffer.byteLength(reply.content[0]!.text)).toBeLessThan(8000);
     const item = (reply.json.items as Array<{ next: { tool: string; arguments: Record<string, unknown> } }>)[0]!;
-    expect(item.next.arguments.limit).toBe(1000);
+    expect(item.next.arguments.limit).toBe(20);
     let continuation: typeof item.next | undefined = item.next;
     let reconstructed = '';
     while (continuation) {

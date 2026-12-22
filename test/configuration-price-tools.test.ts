@@ -38,11 +38,10 @@ describe('configuration tool price availability', () => {
     'does not turn totalPrice=%s into a quoted zero when inspecting, changing quantity or cloning', async price => {
       const { session, call } = setup(price);
       expect(await call('dcsc_workspace_get', { session: session.id })).toMatchObject({
-        totalPrice: null, extendedPrice: null, priceAvailable: false, unitPrice: null,
+        totalPrice: null,
       });
       expect(await call('dcsc_configure', { session: session.id, salesQuantity: 3 })).toMatchObject({
-        totalPrice: null, extendedPrice: null, priceAvailable: false,
-        priceChange: { before: null, after: null },
+        totalPrice: null, extendedPrice: null, priceChange: null,
       });
       expect(await call('dcsc_rack_edit', { session: session.id, action: 'clone', count: 2 })).toMatchObject({
         combinedListPrice: null, priceAvailable: false, knownListPriceSubtotal: 0,
@@ -54,16 +53,14 @@ describe('configuration tool price availability', () => {
   it('honors explicit unavailability even when a numeric value is present', async () => {
     const { session, call } = setup(100, true);
     expect(await call('dcsc_configure', { session: session.id, salesQuantity: 2 })).toMatchObject({
-      totalPrice: null, extendedPrice: null, priceAvailable: false,
-      priceChange: { before: null, after: null },
+      totalPrice: null, extendedPrice: null, priceChange: null,
     });
   });
 
   it.each([0, 12.34])('retains a genuine quoted total of %s', async price => {
     const { session, call } = setup(price);
     expect(await call('dcsc_configure', { session: session.id, salesQuantity: 2 })).toMatchObject({
-      totalPrice: price, extendedPrice: price * 2, priceAvailable: true,
-      priceChange: { before: price, after: price * 2 },
+      totalPrice: price, extendedPrice: price * 2, priceChange: price,
     });
     expect(await call('dcsc_rack_edit', { session: session.id, action: 'clone', count: 2 })).toMatchObject({
       combinedListPrice: Math.round(price * 6 * 100) / 100, priceAvailable: true,

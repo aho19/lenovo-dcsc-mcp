@@ -382,13 +382,17 @@ async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
   const envelopes = await fetchEnvelopes(rt.http, { ...opts.ctx, locale: ws.locale, solution: ws.solution },
     [...requests.values()]);
 
-  for (const entry of resolved) {
+  // Every item leaves its old position first, so items of one batch can move into each other's space.
+  const staged = resolved.map((entry) => {
+    const previous = detachPhysicalItem(ws, entry.physicalId);
+    if (previous?.lock === true) throw new Error(batched(entry, 'This physical item is locked. Unlock it before moving.'));
+    return { ...entry, previous };
+  });
+  for (const { previous, ...entry } of staged) {
     const productCode = entry.target.reduced.sliceCtoCode;
     const envelope = envelopes.get(productCode.toUpperCase());
     if (!envelope) throw new Error(`DCSC returned no physical data for ${productCode}.`);
 
-    const previous = detachPhysicalItem(ws, entry.physicalId);
-    if (previous?.lock === true) throw new Error(batched(entry, 'This physical item is locked. Unlock it before moving.'));
     const rackIndex = ws.rackArea.findIndex((r) => String(r['id']) === entry.rackId);
     const rack = ws.rackArea[rackIndex]!;
     const existing = (rack['rackItems'] as RackObject[] | undefined) ?? [];

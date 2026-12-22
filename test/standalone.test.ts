@@ -173,7 +173,6 @@ describe('global part lookup', () => {
         {
           code: '7D73CTO1WW',
           type: 'CTO',
-          nextAction: 'launch_configuration',
         },
       ],
     });

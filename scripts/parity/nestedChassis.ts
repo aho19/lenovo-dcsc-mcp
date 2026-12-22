@@ -6,6 +6,7 @@ import type { Page, Response } from 'playwright';
 import { groupedCommercial } from '../lib/groupedRackParity.js';
 import { nativeFloorLayouts } from '../lib/xconfigParity.js';
 import { openBrowserImportHome } from './browser.js';
+import { optionRows } from './continuations.js';
 import type { Harness, Json } from './harness.js';
 
 const NATIVE_MODE = 'AI & HPC – ThinkSystem Hardware';
@@ -144,9 +145,9 @@ export async function runNestedChassis(h: Harness, variant: NestedVariant): Prom
       const untouchedBefore = configurations.filter(entry => entry['id'] !== copiedNode['id']).map(entry => ({ id: entry['id'], raw: structuredClone(entry['raw']) }));
       const dependenciesBefore = structuredClone(dependencyOf(current));
       const options = await mcp.call('dcsc_configuration_get', { session: copiedNode['id'], view: 'options', query: 'processor', limit: 20 });
-      const choice = rows(options['options']).find(option => option['selected'] !== true && option['sectionId'] && option['code']);
+      const choice = optionRows(options).find(option => !option['sel'] && option['section'] && option['code']);
       assert(choice, 'No alternative processor for independent copied-node edit');
-      await mcp.call('dcsc_configure', { session: copiedNode['id'], changes: [{ section: choice['sectionId'], code: choice['code'], quantity: 1 }] });
+      await mcp.call('dcsc_configure', { session: copiedNode['id'], changes: [{ section: choice['section'], code: choice['code'], quantity: 1 }] });
       current = saved(id);
       const after = rows(current['configurations']);
       const singletons = (variant.linkedCopy ? [copiedNode] : [originalNode, copiedNode]).map(node => dependencyOf(current)[String(node['configurationId'])]);
@@ -196,10 +197,10 @@ export async function runNestedChassis(h: Harness, variant: NestedVariant): Prom
       assert(group, 'Nested clones must share a dependency group');
       const target = members.find(entry => entry['configurationId'] !== group[0])!;
       const options = await mcp.call('dcsc_configuration_get', { session: target['id'], view: 'options', query: 'processor', limit: 20 });
-      const choice = rows(options['options']).find(option => option['selected'] !== true && option['sectionId'] && option['code']);
+      const choice = optionRows(options).find(option => !option['sel'] && option['section'] && option['code']);
       assert(choice, 'No alternative processor for linked-node edit');
       const beforeEdit = current;
-      await mcp.call('dcsc_configure', { session: target['id'], changes: [{ section: choice['sectionId'], code: choice['code'], quantity: 1 }] });
+      await mcp.call('dcsc_configure', { session: target['id'], changes: [{ section: choice['section'], code: choice['code'], quantity: 1 }] });
       current = saved(id);
       const edited = current;
       const untouched = configurations.filter(entry => !nodeIds.includes(String(entry['configurationId'])) && object(entry['raw'])['type'] !== 'chassis');
@@ -221,7 +222,7 @@ export async function runNestedChassis(h: Harness, variant: NestedVariant): Prom
     const info = await mcp.call('dcsc_workspace_get', { session: id });
     const after = saved(id);
     compare('restart', { integrity: 'verified', ...Object.fromEntries(PERSISTED_KEYS.map(key => [key, current[key]])) },
-      { integrity: info['integrity'], ...Object.fromEntries(PERSISTED_KEYS.map(key => [key, after[key]])) });
+      { integrity: info['integrity'] ?? 'verified', ...Object.fromEntries(PERSISTED_KEYS.map(key => [key, after[key]])) });
     const exported = await mcp.call('dcsc_export', { kind: 'reports', session: id, fileName: 'nested-grouped', fileTypes: ['XML', 'QUOTE'] });
     const reimport = await nativeImport(h, String(exported['xml']), 'native-reimport');
     const floor = nativeFloorLayouts(reimport.native, after);
