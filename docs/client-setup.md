@@ -10,7 +10,7 @@ for running from source.
 
 ## Install and verify
 
-Node.js 22 or newer and Git are required. Clone with either GitHub CLI or SSH:
+Node.js 22.13 or newer and Git are required. Clone with either GitHub CLI or SSH:
 
 ```bash
 gh repo clone aho19/lenovo-dcsc-mcp
