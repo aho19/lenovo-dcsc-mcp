@@ -294,16 +294,13 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
       switch (args.action) {
         case 'place': {
           const configuration = need(args.configuration, 'configuration');
-          const quantity = service.sessions.get(configuration)?.raw.quantity ?? 1;
           const layout = await service.placeInRack(workspace.id, {
             rackId: need(args.rackId, 'rackId'), expectedRevision: args.expectedRevision, sessionId: configuration,
             ...(args.chassisId !== undefined ? { chassisId: args.chassisId } : {}),
             ...(args.uPosition !== undefined ? { position: args.uPosition } : {}), ctx });
           return layoutResult(layout, {
             ...(layout.nestedPlacement ? { nestedPlacement: layout.nestedPlacement } : {}),
-            ...(quantity > 1 ? { quantityWarning:
-              `${configuration} has quantity ${quantity}, but placement added ONE item to the rack. ` +
-              `Use action clone with count ${quantity - 1} and place each copy to model the real cabinet.` } : {}) });
+            ...quantityWarning(service, [{ configuration }]) });
         }
         case 'move': {
           const layout = await service.placeInRack(workspace.id, { rackId: need(args.rackId, 'rackId'),

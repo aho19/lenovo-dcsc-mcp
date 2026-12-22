@@ -187,6 +187,7 @@ export async function addRack(rt: Runtime, sessionHandle: string, rackCode: stri
   // Avoid unnecessary launch requests on an already-stale call. Atomic creation
   // checks again under the workspace lock after remote preparation.
   assertWorkspaceRevision(ws, expectedRevision);
+  const { revision } = ws;
   const copies = prepareCopies(ws, contents);
 
   const { prepared, envelope } = await launchRack(rt, ws, rackCode, ctx);
@@ -196,7 +197,7 @@ export async function addRack(rt: Runtime, sessionHandle: string, rackCode: stri
     remoteApplied: true,
     actionHistory: (before, after) => [addHistoryFactory(prepared.configurationId, ...copies.map(copy => copy.configurationId)), moveHistoryFactory(...contents.map(entry => entry.sessionId))]
       .flatMap(events => events(before, after) ?? []),
-    workspaceHandle: ws.id, expectedRevision,
+    workspaceHandle: ws.id, expectedRevision: copies.length > 0 ? revision : expectedRevision,
     prepare: async (draft, created) => {
       const [rackSession, ...copied] = created;
       const rackId = rackSession!.configurationId;
@@ -219,9 +220,10 @@ function prepareCopies(ws: WorkspaceSession, contents: RackContent[]): CreateSes
   const total = contents.reduce((sum, entry) => sum + (entry.count ?? 1), 0);
   if (total > MAX_BATCH_PLACEMENTS) throw new Error(`At most ${MAX_BATCH_PLACEMENTS} placements per call.`);
   return resolved.filter(({ count = 1 }) => count > 1).flatMap(({ target, physicalId, count = 1 }) => {
-    const hasNodes = ws.nonRackArea.some(item => item.id === physicalId && Array.isArray(item['nodes']) && item['nodes'].length > 0);
-    if (!usesCtoWire(target.mode) || physicalId !== target.configurationId || hasNodes) {
-      throw new Error(`count applies to ordinary CTO configurations. Place ${target.id} once and copy it with dcsc_rack_edit.`);
+    const isOrdinary = usesCtoWire(target.mode) && !CHASSIS_TYPES.includes(target.raw.type ?? '') &&
+      physicalId === target.configurationId && !managedStorageComponentIds(ws.serverState).has(target.configurationId);
+    if (!isOrdinary) {
+      throw new Error(`count applies to ordinary CTO configurations, not chassis, nodes or managed storage. Place ${target.id} once and copy it with dcsc_rack_edit.`);
     }
     if ((target.raw.quantity ?? 1) !== 1) {
       throw new Error(`${target.id} has sales quantity ${target.raw.quantity}. Set salesQuantity 1 with dcsc_configure: count adds one server per rack position.`);
@@ -333,6 +335,7 @@ export async function placeInRack(rt: Runtime, sessionHandle: string,
 }
 
 export type RackPlacement = { rackId: string; sessionId: string; position?: number | undefined };
+const CHASSIS_TYPES = ['chassis', 'node'];
 type RackContent = Omit<RackPlacement, 'rackId'> & { count?: number | undefined };
 
 /** Most items one batched placement accepts; DCSC validates the whole layout in one request either way. */
