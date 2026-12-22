@@ -35,3 +35,23 @@ jobs:
           npm pack --pack-destination "$package_dir"
           npm install --prefix "$install_dir" --omit=dev --no-audit --no-fund "$package_dir"/*.tgz
           npm run smoke:stdio -- "$install_dir/node_modules/lenovo-dcsc-mcp/dist/mcp/server.js"
+  release:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Publish the plugin
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          scripts/release-plugin.sh --push

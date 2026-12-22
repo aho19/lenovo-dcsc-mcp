@@ -9,6 +9,19 @@ DCSC ships only as a browser SPA. This server talks to the same same-origin
 JSON API the SPA uses. **No Lenovo login is required** for catalog, launch and
 pricing — that is verified, not assumed.
 
+## Install as a Claude Code plugin
+
+```bash
+claude plugin marketplace add aho19/lenovo-dcsc-mcp
+claude plugin install lenovo-dcsc@lenovo-dcsc
+```
+
+Every merge to `main` that passes CI publishes a new build to the `release` branch, which the plugin installs from. To update, run this and start a new session:
+
+```bash
+claude plugin marketplace update lenovo-dcsc && claude plugin update lenovo-dcsc@lenovo-dcsc
+```
+
 See [docs/client-setup.md](docs/client-setup.md) for standalone MCP setup in Claude Code, Claude Desktop, and Codex.
 
 Not affiliated with or endorsed by Lenovo. Prices are DCSC list prices as returned by the public configurator.
