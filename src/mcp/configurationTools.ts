@@ -50,7 +50,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
         section: z.string().optional().describe('options: section id, name or title.'),
         filter: z.enum(['all', 'selected', 'selectable']).optional().default('all').describe('options: which options to list.'),
         codes: z.array(z.string()).min(1).max(50).optional().describe('features: option codes to detail.'),
-        supply: z.boolean().optional().describe('options, selections, features: add each part\'s supply status.'),
+        supply: z.boolean().optional().describe('options, selections, features: add each part\'s supply status. Not in the section outline of a tab.'),
         sinceRevision: z.number().int().optional().describe('explain: compare against this configuration revision.'),
         recommendation: z.enum(['subtab', 'summary', 'smart-lfo']).optional().default('subtab').describe('recommendations: which kind.'),
         country: z.string().optional().describe('recommendations smart-lfo: 2-letter country code.'),
@@ -85,7 +85,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           case 'selections':
           case 'options': {
             const filter = args.view === 'selections' ? 'selected' : args.filter;
-            if (args.tab && !args.query && !args.section && args.offset === 0 && filter === 'all' && !args.supply) {
+            if (args.tab && !args.query && !args.section && args.offset === 0 && filter === 'all') {
               return projectTab({
                 revision: workspace.revision, index: session.index, tab: args.tab, currency: session.locale.currency,
               });
