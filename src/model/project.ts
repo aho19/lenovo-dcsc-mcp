@@ -23,7 +23,7 @@ import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 
 
 /** Descriptions carry markup and boilerplate; list views get a short form. */
-function shortDesc(text: string, max = 90): string {
+export function shortDesc(text: string, max = 90): string {
   const clean = text.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
@@ -153,14 +153,15 @@ export interface SessionSummary {
   currency: string;
   country: string;
   quantity: number;
-  /** Price of one configured unit. */
-  totalPrice: number | null;
+  /** Price of one configured unit. Left out, like constraints, while DCSC still recalculates a launch. */
+  totalPrice?: number | null;
   /** totalPrice x quantity — what the line actually costs. */
   extendedPrice?: number | null;
   priceType: 'LIST';
   /** Exact titles accepted by the `tab` filter. */
   tabs: string[];
-  constraints: Record<string, string>;
+  constraints?: Record<string, string>;
+  note?: string;
 }
 
 /** L0 — what every tool returns as its header. */
@@ -187,11 +188,13 @@ export function projectSummary(opts: {
     currency: opts.currency,
     country: opts.country,
     quantity,
-    totalPrice,
-    ...(quantity > 1 ? { extendedPrice: totalPrice === null ? null : round(totalPrice * quantity) } : {}),
     priceType: 'LIST',
     tabs: index.tabs,
-    constraints: formatConstraints(projectConstraints(raw)),
+    ...(raw.awaitsRecalculation ? { note: 'DCSC is still pricing this launch. The next call that reads or changes it has the price.' } : {
+      totalPrice,
+      ...(quantity > 1 ? { extendedPrice: totalPrice === null ? null : round(totalPrice * quantity) } : {}),
+      constraints: formatConstraints(projectConstraints(raw)),
+    }),
   };
 }
 
@@ -260,7 +263,7 @@ export interface OptionsView {
   revision: number;
   currency: string;
   total: number;
-  hint?: string;
+  offeredIn?: readonly object[];
   /** Rows by section id. */
   options: Record<string, OptionRow[]>;
   next?: { tool: string; arguments: Record<string, unknown> };
@@ -299,7 +302,8 @@ export function projectOptions(opts: {
   query?: string | undefined;
   tab?: string | undefined;
   filter?: 'all' | 'selected' | 'selectable' | undefined;
-  hint?: string | undefined;
+  /** Where else a part this configuration lacks is offered. */
+  offeredIn?: readonly object[] | undefined;
   supply?: SupplyByCode | undefined;
   maxBytes?: number | undefined;
 }): OptionsView {
@@ -315,7 +319,7 @@ export function projectOptions(opts: {
       revision: opts.revision,
       currency: opts.currency,
       total: opts.total,
-      ...(opts.hint !== undefined ? { hint: opts.hint } : {}),
+      ...(opts.offeredIn !== undefined ? { offeredIn: opts.offeredIn } : {}),
       options,
       ...(count > 0 && nextOffset < opts.total ? { next: { tool: 'dcsc_configuration_get', arguments: {
         session: opts.sessionId,

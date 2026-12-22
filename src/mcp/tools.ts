@@ -15,30 +15,31 @@ import type { DcscService } from './service.js';
 import { registerSessionTools } from './sessionTools.js';
 import { registerStandaloneTools } from './standaloneTools.js';
 import { registerStorageTools } from './storageTools.js';
-import { registerCapabilitiesResource } from './toolSupport.js';
+import { registerCapabilitiesResource, settlingServer } from './toolSupport.js';
 import { registerWizardTools } from './wizardTools.js';
 import { registerValidationTools } from './validationTools.js';
 import { registerVlhTools } from './vlhTools.js';
 
 export function registerTools(server: McpServer, service: DcscService): void {
   registerCapabilitiesResource(server);
+  const settled = settlingServer(server, service);
 
-  registerReferenceSolutionTools(server, service);
-  registerStorageTools(server, service);
-  registerManualCablingTools(server, service);
-  registerPowerControlTools(server, service);
-  registerStandaloneTools(server, service);
-  registerReconciliationTools(server, service);
-  registerValidationTools(server, service);
-  registerRecoveryTools(server, service);
-  registerCatalogTools(server, service);
-  registerSessionTools(server, service);
-  registerRackLayoutTools(server, service);
-  registerFabricPowerTools(server, service);
-  registerConfigurationTools(server, service);
-  registerImportExportTools(server, service);
-  registerVlhTools(server, service);
-  registerWizardTools(server, service);
+  registerReferenceSolutionTools(settled, service);
+  registerStorageTools(settled, service);
+  registerManualCablingTools(settled, service);
+  registerPowerControlTools(settled, service);
+  registerStandaloneTools(settled, service);
+  registerReconciliationTools(settled, service);
+  registerValidationTools(settled, service);
+  registerRecoveryTools(settled, service);
+  registerCatalogTools(settled, service);
+  registerSessionTools(settled, service);
+  registerRackLayoutTools(settled, service);
+  registerFabricPowerTools(settled, service);
+  registerConfigurationTools(settled, service);
+  registerImportExportTools(settled, service);
+  registerVlhTools(settled, service);
+  registerWizardTools(settled, service);
   compactToolList(server);
 }
 

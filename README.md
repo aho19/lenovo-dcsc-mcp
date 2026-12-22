@@ -357,10 +357,11 @@ current release; it has been retired):
   the top-level `configurations` array.
 - `workspaceInformation.nonRackData` (physical placement) is a different object
   from `workspace.nonRackArea` (layout). Conflating them returns a bare 500.
-- **A priming `autoDerive` with no delta must run right after launch.** It
-  materialises the derived sections — fillers, labels, voltage, service and
-  software rows — that the launch response does not contain. Without it the
-  first real change is rejected.
+- **A priming `autoDerive` with no delta must run before a launch is used.** It
+  materialises derived parts, and for some models (SR675 V3) it changes the
+  price and the selected parts, with nothing in the launch response to tell
+  them apart. `dcsc_launch` leaves it running in the background and omits the
+  price; every other tool waits for it.
 - `customizingFlags.autoDerive` remains true. Auto-Correct maps to `autoVariant`;
   hardware requests carry `guideMode` in the query. Expert forces Auto-Correct off.
   Software mutations use the captured software flags and return a software patch,

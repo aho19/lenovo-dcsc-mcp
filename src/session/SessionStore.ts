@@ -159,8 +159,8 @@ export interface TransactionOptions {
   actionHistory?: ActionHistoryFactory | undefined;
   /** Configuration revision for configuration handles; workspace revision otherwise. */
   expectedRevision?: number | undefined;
-  /** `restore` preserves history edited by undo/redo callbacks. */
-  history?: 'record' | 'restore' | undefined;
+  /** `restore` preserves history edited by undo/redo callbacks; `settle` completes earlier work, so it keeps the revision and adds no undo step. */
+  history?: 'record' | 'restore' | 'settle' | undefined;
   /** Retains an empty workspace for standalone state or workspace undo/redo. */
   keepEmptyWorkspace?: boolean | undefined;
   /** Set when the callback's upstream side effect succeeded before local commit. */
@@ -694,8 +694,8 @@ export class SessionStore {
     options: TransactionOptions,
     fn: (draftWorkspace: WorkspaceSession, targetSession?: ConfigSession) => T | Promise<T>,
   ): Promise<T> {
-    if (options.history === 'restore' && options.actionHistory) {
-      return Promise.reject(new Error('History restoration cannot append action history'));
+    if (options.history !== undefined && options.history !== 'record' && options.actionHistory) {
+      return Promise.reject(new Error('Only recorded changes can append action history'));
     }
     const resolved = this.#resolveHandleWithoutTouch(handle);
     if (!resolved?.workspace) {
@@ -942,7 +942,7 @@ export class SessionStore {
   #finalizeDraft(
     original: WorkspaceSession,
     draft: WorkspaceSession,
-    history: 'record' | 'restore',
+    history: 'record' | 'restore' | 'settle',
   ): void {
     const now = Date.now();
     const originalSessions = original.configurations;
@@ -1011,13 +1011,13 @@ export class SessionStore {
         draft.solution.solutionMode,
       );
       session.index = buildIndex(session.raw);
-      session.revision = old ? old.revision + (canonicalChanged ? 1 : 0) : Math.max(1, session.revision);
+      session.revision = old ? old.revision + (canonicalChanged && history !== 'settle' ? 1 : 0) : Math.max(1, session.revision);
       session.lastAccessAt = canonicalChanged ? now : (old?.lastAccessAt ?? session.lastAccessAt);
       session.pricedAt = rawChanged ? now : (old?.pricedAt ?? session.pricedAt);
     }
 
     shareUnchangedValues(original, draft);
-    draft.revision = original.revision + 1;
+    draft.revision = original.revision + (history === 'settle' ? 0 : 1);
     draft.createdAt = original.createdAt;
     draft.lastAccessAt = now;
     draft.pricedAt = [...draft.configurations.values()].some(

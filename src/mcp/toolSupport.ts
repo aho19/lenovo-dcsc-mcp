@@ -1,9 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
+import { settleConfigurations } from '../app/launch.js';
 import { RESPONSE_BYTE_BUDGET } from '../config/constants.js';
 import { toToolError } from '../http/errors.js';
 import { logger } from '../http/trace.js';
 import { errorMessage } from '../util/coerce.js';
+import type { DcscService } from './service.js';
 
 export type ToolResult = {
   content: Array<{ type: 'text'; text: string }>;
@@ -36,6 +38,28 @@ export async function guard(fn: () => unknown | Promise<unknown>, context = 'Too
   }
 }
 
+function stringsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return typeof value === 'object' && value !== null ? Object.values(value).flatMap(stringsIn) : [];
+}
+
+/**
+ * Registers tools that wait for the recalculation dcsc_launch leaves running, for every configuration or workspace their
+ * arguments name: until it is done, DCSC may still change the price and the selected parts.
+ */
+export function settlingServer(server: McpServer, service: DcscService): McpServer {
+  const registerTool = (name: string, definition: unknown, handler: (args: unknown, extra: unknown) => Promise<ToolResult>) =>
+    (server.registerTool as (...values: unknown[]) => unknown)(name, definition, async (args: unknown, extra: unknown) => {
+      try {
+        for (const handle of new Set(stringsIn(args))) await settleConfigurations(service, handle);
+      } catch (err) {
+        return fail(err, `${name} failed`);
+      }
+      return handler(args, extra);
+    });
+  return { registerTool } as unknown as McpServer;
+}
+
 export const VERIFIED_CAPABILITIES_DOC = [
   '# Lenovo DCSC MCP workflow guide',
   '',
@@ -48,7 +72,7 @@ export const VERIFIED_CAPABILITIES_DOC = [
   '## Workflow',
   '1. Discover: `dcsc_settings_get` (country, solution modes; `dcsc_settings_set` changes the default locale and the withdrawn-since date that also lists withdrawn products), `dcsc_search` (products, parts, SIDs, service products that take service packs, and the software offered for a product ID), `dcsc_category`, `dcsc_reference_solutions`.',
   '2. Launch: `dcsc_launch` opens a CTO, LFO, reference solution, software or services basket, or unconfigured options. Pass `session` to add to an existing workspace. Use `dcsc_import` to start from a CFXML or Excel file.',
-  '3. Configure: `dcsc_configuration_get` shows tabs, options, selections, rules and recommendations. `dcsc_configure` applies option changes, quantity, Guided/Expert mode, Auto-Correct and the AI Express / Full Mode switch (`expressMode`) in one call; `dcsc_configuration_get` views `errors` and `resources` show rule errors and slot/bay occupancy. `dcsc_wizard_get`/`dcsc_wizard_set` drive the PCI and storage wizards. `dcsc_auto_fix` resolves rule errors.',
+  '3. Configure: `dcsc_configuration_get` shows tabs, options, selections, rules and recommendations. Look up all the parts you need in one call by passing a list as `query` or `section`. `dcsc_configure` applies option changes, quantity, Guided/Expert mode, Auto-Correct and the AI Express / Full Mode switch (`expressMode`) in one call; `dcsc_configuration_get` views `errors` and `resources` show rule errors and slot/bay occupancy. `dcsc_wizard_get`/`dcsc_wizard_set` drive the PCI and storage wizards. `dcsc_auto_fix` resolves rule errors.',
   '4. Rack and floor: `dcsc_rack_get` lists cabinets, compatible chassis and PDU options. `dcsc_rack_add` adds a rack. `dcsc_rack_edit` places, moves, removes, locks, clones and copies; action `quantity` orders a whole rack several times, contents included (`dcsc_configure` salesQuantity does not apply to a placed rack). Every place or move costs a whole-workspace DCSC layout round trip (seconds to tens of seconds on large builds), so pass `placements` to place or move many items in one call. `dcsc_floor_set` positions racks, colours rack items, edits the Floor Preference and flips the Auto Arrange and COG Validation controls, which later layout and Auto-Connect requests honour. `dcsc_pdu_set` sets PDUs and cords. `dcsc_rack_position_rule` computes valid U positions.',
   '5. Network, cabling, storage: `dcsc_network_get`/`dcsc_network_set` for topologies, node roles and preferences. `dcsc_auto_connect` generates cabling. `dcsc_cabling_get`/`dcsc_cabling_set` list and edit connections; `dcsc_cabling_get` also returns the cable distance between two endpoints. `dcsc_storage_get`/`dcsc_storage_set` manage storage networks, controllers and switches. `dcsc_vlh_get`/`dcsc_vlh_set` read VLH data and create and export VLH items (`dcsc_vlh_set`); `dcsc_virtual_container_get` reads virtual container data.',
   '6. Power: `dcsc_power_get` reads the power report and the controls of a configuration; `dcsc_power_set` saves them.',
@@ -58,7 +82,7 @@ export const VERIFIED_CAPABILITIES_DOC = [
   'Also: `dcsc_workspace_get` (layout, baskets, history), `dcsc_basket_browse`/`dcsc_basket_set` (standalone software, hardware, services), `dcsc_compare` (scenarios, scale-out, part diff), `dcsc_undo`, `dcsc_session_list`, `dcsc_session_close`, `dcsc_reconcile_workspace` and `dcsc_recovery_export` for damaged or legacy workspaces.',
   '',
   '## Constraints',
-  '- Parts differ by solution mode: if one is missing, launch the product in another mode from its `availableIn`.',
+  '- Parts differ by solution mode. A lookup that finds nothing reports in `offeredIn` which mode has the part: relaunch with that `solutionMode`.',
   '- Part availability: pass `supply` to `dcsc_configuration_get` views `options`, `selections` and `features`. The first word is the overall status; differing weeks follow in brackets.',
   '- Manual cable creation is verified for management, 10 GbE copper storage and 100 GbE copper networks, including 4-way `breakout-4` DAC branches. Use rows and cable choices from `dcsc_cabling_get`.',
   '- Native DCSC CFXML import resets `breakout-4` to point-to-point and can reset custom power load factors. `dcsc_import` restores the breakout shape and cable quantities; reapply load factors with `dcsc_power_set` after an import.',

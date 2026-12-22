@@ -57,7 +57,9 @@ describe('option search', () => {
   });
 
   it.each([['B3220', 0], ['B3220 NVMe', 1]])('points to other solution modes when "%s" is not fully matched', async (query, total) => {
-    const found = await setup([drives('NONRAID')]).options({ query });
+    const { service, options } = setup([drives('NONRAID')]);
+    vi.spyOn(service.http, 'send').mockRejectedValue(new Error('offline'));
+    const found = await options({ query });
     expect(found).toMatchObject({ total });
     expect(found['hint']).toContain('General Purpose mode');
   });

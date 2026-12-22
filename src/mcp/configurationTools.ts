@@ -5,10 +5,13 @@ import {
   configurationRuleVersions,
   explainConfiguration,
 } from '../app/configurationView.js';
-import { featureSpecs, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
+import { featureSpecs, findInOtherModes, type OfferElsewhere, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
 import { applySelections } from '../app/launch.js';
 import { assertWorkspaceRevision, linkedGroup } from '../app/serviceHelpers.js';
 import { PAGE_BYTE_BUDGET, RESPONSE_BYTE_BUDGET } from '../config/constants.js';
+import { logger } from '../http/trace.js';
+import { errorMessage } from '../util/coerce.js';
+import type { FeatureSpecSummary } from '../domain/featureDetails.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
 import { resolveSection, searchFeatures } from '../model/index.js';
@@ -19,6 +22,7 @@ import {
   projectResourceTrackers,
   projectSummary,
   projectTab,
+  type OptionsView,
   formatConstraints,
   summarizeRuleErrors,
 } from '../model/project.js';
@@ -28,8 +32,21 @@ import { requireSession, writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 
 const MAX_REPORTED_RULE_ERRORS = 5;
+const MAX_LOOKUPS = 8;
+
+/** One text, or several to look up in the same call. */
+const lookup = z.union([z.string(), z.array(z.string()).min(1).max(MAX_LOOKUPS)]).optional();
 
 const expectedRevision = z.number().int().min(1).optional().describe('Workspace revision.');
+
+function missingPartHint(solutionMode: string, checkedOtherModes: boolean): string {
+  return `No option matches every search term in ${solutionMode} mode. ` + (checkedOtherModes
+    ? 'offeredIn lists the other solution modes of this product that have the part: relaunch with that solutionMode. Codes already found stay the same. An empty list means no mode has it.'
+    : 'Other solution modes could not be checked: dcsc_search kind products lists the modes of a product in availableIn.');
+}
+
+/** Reported with a price when DCSC refused the recalculation that follows a launch. */
+const NOT_RECALCULATED = 'DCSC could not recalculate this launch, so the price and default parts may be wrong. A successful dcsc_configure corrects them.';
 
 export function registerConfigurationTools(server: McpServer, service: DcscService): void {
 
@@ -45,9 +62,9 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
         ctoCode: z.string().optional().describe('rules: CTO code to inspect without a session.'),
         view: z.enum(['summary', 'options', 'selections', 'features', 'errors', 'resources', 'explain', 'recommendations', 'rules'])
           .optional().default('summary'),
-        query: z.string().optional().describe('options: free text, e.g. "64gb rdimm" or a feature code.'),
+        query: lookup.describe('options: free text, e.g. "64gb rdimm" or a feature code. Pass a list to look up several parts in one call.'),
         tab: z.string().optional().describe('options: tab title, e.g. "Processors".'),
-        section: z.string().optional().describe('options: section id, name or title.'),
+        section: lookup.describe('options: section id, name or title, or a list.'),
         filter: z.enum(['all', 'selected', 'selectable']).optional().default('all').describe('options: which options to list.'),
         codes: z.array(z.string()).min(1).max(50).optional().describe('features: option codes to detail.'),
         supply: z.boolean().optional().describe('options, selections, features: add each part\'s supply status. Not in the section outline of a tab.'),
@@ -77,11 +94,12 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           currency: session.locale.currency,
           country: session.locale.country,
         });
-        const fetchSpecs = async (codes: string[]) => new Map(args.supply && codes.length > 0
-          ? (await featureSpecs(service, { session: session.id, codes: [...new Set(codes)] })).features.map((spec) => [spec.code, spec]) : []);
+        const fetchSpecs = async (codes: string[]) => args.supply && codes.length > 0
+          ? featureSpecs(service, session, codes) : new Map<string, FeatureSpecSummary>();
+        const recalculationWarning = session.mode === 'cto' && session.configurable && !session.primed ? { warning: NOT_RECALCULATED } : {};
         switch (args.view) {
           case 'summary':
-            return summary();
+            return { ...summary(), ...recalculationWarning };
           case 'selections':
           case 'options': {
             const filter = args.view === 'selections' ? 'selected' : args.filter;
@@ -90,36 +108,70 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
                 revision: workspace.revision, index: session.index, tab: args.tab, currency: session.locale.currency,
               });
             }
-            const section = args.section && (resolveSection(session.index, args.section)?.id ?? args.section);
-            const found = searchFeatures(session.index, {
-              ...(args.query !== undefined ? { query: args.query } : {}),
-              ...(args.tab !== undefined ? { tab: args.tab } : {}),
-              ...(section !== undefined ? { section } : {}),
-              filter,
-              limit: args.limit,
-              offset: args.offset,
+            const queries = [args.query].flat();
+            const sections = [args.section].flat();
+            if (queries.length > 1 && sections.length > 1) throw new Error('Pass a list for query or for section, not for both.');
+            const lookups = queries.flatMap((query) => sections.map((wanted) => {
+              const section = wanted && (resolveSection(session.index, wanted)?.id ?? wanted);
+              return { query, section, found: searchFeatures(session.index, {
+                ...(query !== undefined ? { query } : {}),
+                ...(args.tab !== undefined ? { tab: args.tab } : {}),
+                ...(section !== undefined ? { section } : {}),
+                filter,
+                limit: args.limit,
+                offset: args.offset,
+              }) };
+            }));
+            const missing = queries.filter((query): query is string => query !== undefined &&
+              !searchFeatures(session.index, { query, limit: 1 }).matchedAllTerms);
+            const [specs, elsewhere] = await Promise.all([
+              fetchSpecs(lookups.flatMap(({ found }) => found.items.map((item) => item.code))),
+              findInOtherModes(service, session, missing).catch((err: unknown) => {
+                logger().warn({ err: errorMessage(err) }, 'Checking other solution modes failed');
+                return new Map<string, OfferElsewhere[]>();
+              }),
+            ]);
+            const supply = new Map([...specs].map(([code, spec]) => [code, spec.supply]));
+            const list = ({ query, section, found }: (typeof lookups)[number], maxBytes: number): OptionsView => {
+              const offers = query === undefined ? undefined : elsewhere.get(query);
+              return projectOptions({
+                sessionId: session.id,
+                revision: workspace.revision,
+                currency: session.locale.currency,
+                items: found.items,
+                total: found.total,
+                offset: found.offset,
+                limit: found.limit,
+                index: session.index,
+                maxBytes,
+                ...(args.supply ? { supply } : {}),
+                ...(section !== undefined ? { section } : {}),
+                ...(query !== undefined ? { query } : {}),
+                ...(args.tab !== undefined ? { tab: args.tab } : {}),
+                filter,
+                ...(offers ? { offeredIn: offers } : {}),
+              });
+            };
+            const unknownSections = sections.filter((wanted) => wanted !== undefined && !resolveSection(session.index, wanted));
+            const hints = [
+              ...(missing.length > 0 ? [missingPartHint(session.solution.solutionMode, elsewhere.size > 0)] : []),
+              ...(unknownSections.length > 0 ? [`This configuration has no section ${unknownSections.join(', ')}: view options with a tab lists them.`] : []),
+            ];
+            const hint = hints.length > 0 ? { hint: hints.join(' ') } : {};
+            if (lookups.length === 1) {
+              const listed = { ...hint, ...list(lookups[0]!, PAGE_BYTE_BUDGET) };
+              return args.view === 'selections' ? { ...listed, totalPrice: configurationListPrice(session.raw), ...recalculationWarning } : listed;
+            }
+            let remaining = PAGE_BYTE_BUDGET;
+            const results = lookups.map((entry, index) => {
+              const { revision: _revision, currency: _currency, ...listed } = list(entry, Math.floor(remaining / (lookups.length - index)));
+              const label = queries.length > 1 ? { query: entry.query } : { section: entry.section };
+              const isOfferedElsewhere = (listed.offeredIn?.length ?? 0) > 0;
+              const result = isOfferedElsewhere ? { ...label, total: listed.total, offeredIn: listed.offeredIn } : { ...label, ...listed };
+              remaining -= jsonBytes(result);
+              return result;
             });
-            const isMissingFromConfiguration = !found.matchedAllTerms &&
-              !searchFeatures(session.index, { query: args.query, limit: 1 }).matchedAllTerms;
-            const specs = await fetchSpecs(found.items.map((item) => item.code));
-            const listed = projectOptions({
-              sessionId: session.id,
-              revision: workspace.revision,
-              currency: session.locale.currency,
-              items: found.items,
-              total: found.total,
-              offset: found.offset,
-              limit: found.limit,
-              index: session.index,
-              ...(args.supply ? { supply: new Map([...specs].map(([code, spec]) => [code, spec.supply])) } : {}),
-              ...(section !== undefined ? { section } : {}),
-              ...(args.query !== undefined ? { query: args.query } : {}),
-              ...(args.tab !== undefined ? { tab: args.tab } : {}),
-              filter,
-              ...(isMissingFromConfiguration ? { hint: `No option matches every search term. This configuration is in ${session.solution.solutionMode} mode and ` +
-                'other solution modes offer different parts: dcsc_search kind products lists the modes of a product in availableIn, and dcsc_launch opens it with solutionMode.' } : {}),
-            });
-            return args.view === 'selections' ? { ...listed, totalPrice: configurationListPrice(session.raw) } : listed;
+            return { ...header, currency: session.locale.currency, ...hint, results };
           }
           case 'features': {
             if (!args.codes) throw new Error('codes is required for view features.');

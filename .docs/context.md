@@ -41,6 +41,8 @@ Layers, top to bottom:
 - Each workspace persists to `workspaces/<id>/doc.json` plus content-addressed values under
   `workspaces/<id>/blobs/`; `doc.json` is renamed into place last. `workspace-index.json` lists the
   saved workspaces. All of it lives under the state directory (`src/session/persist.ts`).
+- `metadata/` in the same directory keeps solution modes, catalogs and fabric options for a day
+  (`src/files/metadataCache.ts`). It can be deleted at any time.
 - Published workspace and configuration state is deep-frozen and shared with history. Changes happen
   only inside `sessions.transact(...)` on a draft; an in-place edit throws. Rejected operations leave
   revision, history and persisted state unchanged.

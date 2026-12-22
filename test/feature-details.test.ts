@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../src/config/schema.js';
 import { DcscService } from '../src/mcp/service.js';
-import { featureSpecs, smartRecommendations, subTabRecommendations } from '../src/app/catalog.js';
+import { smartRecommendations, subTabRecommendations } from '../src/app/catalog.js';
 import {
   fetchUpstreamFeatureDetails,
   summarizeFeatureSpec,
@@ -95,7 +95,6 @@ function getToolHandlers(service: DcscService) {
   };
   return new Map<string, (args: Obj) => Promise<Reply>>([
     ['subTabRecommendations', wrap((args) => subTabRecommendations(service, args))],
-    ['featureSpecs', wrap((args) => featureSpecs(service, args as Parameters<typeof featureSpecs>[1]))],
     ['smartRecommendations', wrap((args) => smartRecommendations(service, args))],
   ]);
 }
@@ -341,34 +340,6 @@ describe('Feature Details & Smart Recommendations (R4)', () => {
       // 3. Error when neither provided
       const resErr = await subtabTool({});
       expect(resErr.isError).toBe(true);
-    });
-
-    it('calls featureSpecs and returns summarized upstream specs', async () => {
-      const service = setupService();
-      vi.spyOn(service.http, 'send').mockResolvedValue({
-        raw: [{ id: 'sess-1', ctoCode: '7D73CTO1WW', features: mockUpstreamFeatures }],
-      } as never);
-
-      const handlers = getToolHandlers(service);
-      const featTool = handlers.get('featureSpecs')!;
-      expect(featTool).toBeDefined();
-
-      const res = await featTool({
-        ctoCode: '7D73CTO1WW',
-        codes: ['BYW4', 'OLD1'],
-      });
-
-      expect(res.isError).toBeFalsy();
-      const body = JSON.parse(res.content[0]?.text ?? '{}') as {
-        ctoCode: string;
-        count: number;
-        features: Array<{ code: string; supply: { shippingStatus?: string[] }; commercial: { topChoice: boolean } }>;
-      };
-
-      expect(body.ctoCode).toBe('7D73CTO1WW');
-      expect(body.count).toBe(2);
-      expect(body.features[0]?.code).toBe('BYW4');
-      expect(body.features[0]).toMatchObject({ supply: 'constrained', topChoice: true });
     });
 
     it('calls smartRecommendations for both smart-lfo and summary recommendations', async () => {

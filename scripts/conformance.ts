@@ -292,20 +292,20 @@ async function main(): Promise<void> {
     session: string;
     workspace: string;
     revision: number;
-    totalPrice: number;
-    constraints: Record<string, string>;
+    totalPrice?: number;
     priceType: string;
   };
   const session = summary.session;
   check('dcsc_launch returns a session', typeof session === 'string' && session.length > 0, '');
   check('dcsc_launch stamps priceType LIST', summary.priceType === 'LIST', String(summary.priceType));
-  check('dcsc_launch reports constraints', Object.keys(summary.constraints).length > 0, 'no constraints');
+  check('dcsc_launch gives no price before DCSC has recalculated it', summary.totalPrice === undefined, String(summary.totalPrice));
 
   const info = await track('dcsc_workspace_get', { session });
   check(
-    'dcsc_workspace_get matches launch',
-    (info.json as { totalPrice: number }).totalPrice === summary.totalPrice,
-    'price mismatch',
+    'dcsc_workspace_get waits for the recalculated price and constraints',
+    (info.json as { totalPrice: number }).totalPrice > 0 && (info.json as { revision: number }).revision === summary.revision &&
+      Object.keys((info.json as { constraints: object }).constraints).length > 0,
+    JSON.stringify(info.json).slice(0, 200),
   );
   const controls = await track('dcsc_configure', {
     session,
