@@ -119,7 +119,7 @@ describe('rack hardware and container flows', () => {
     expect(saved.rackArea[0]).toMatchObject({ code: NEW_RACK, rackItems: [{ id: 'server-1', position: 7 }] });
     expect(saved.nonRackArea).toEqual([]);
     calls.length = 0;
-    await expect(service.addRack(workspace.id, NEW_RACK, service.newCtx(), undefined, [{ sessionId: 'other' }])).rejects.toThrow(/does not belong/);
+    await expect(service.addRack(workspace.id, NEW_RACK, service.newCtx(), undefined, [{ sessionId: server.id }, { sessionId: server.id }])).rejects.toThrow(/more than once/);
     expect(calls).toEqual([]);
   });
 });

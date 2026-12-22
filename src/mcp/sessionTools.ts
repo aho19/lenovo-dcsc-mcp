@@ -95,9 +95,7 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
               ? {
                   warning:
                     `${productCode} is not in the "${solutionMode}" catalog ` +
-                    `(it belongs to: ${availableIn.join(', ')}). This session will configure and price ` +
-                    'normally, but exporting it and importing it back under this mode will fail. ' +
-                    `Relaunch with solutionMode "${availableIn[0]}" unless you have a reason not to.`,
+                    `and an export of it cannot be imported back. Relaunch with solutionMode "${availableIn[0]}".`,
                 }
               : {}),
           }));

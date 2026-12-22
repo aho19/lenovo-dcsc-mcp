@@ -187,8 +187,7 @@ export async function addRack(rt: Runtime, sessionHandle: string, rackCode: stri
   // Avoid unnecessary launch requests on an already-stale call. Atomic creation
   // checks again under the workspace lock after remote preparation.
   assertWorkspaceRevision(ws, expectedRevision);
-  const unknown = contents.find(entry => !ws.configurations.has(entry.sessionId));
-  if (unknown) throw new Error(`Configuration ${unknown.sessionId} does not belong to this workspace.`);
+  resolvePlacements(ws, contents);
 
   const { prepared, envelope } = await launchRack(rt, ws, rackCode, ctx);
 
@@ -328,13 +327,12 @@ export async function placeManyInRack(rt: Runtime, sessionHandle: string,
   }, ws => placeManyInRackDraft(rt, ws, opts));
 }
 
-async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
-  opts: { placements: RackPlacement[]; ctx: RequestCtx }): Promise<LayoutResult> {
-  if (opts.placements.length === 0) throw new Error('Give at least one placement.');
-  if (opts.placements.length > MAX_BATCH_PLACEMENTS) {
+/** The item each placement moves; throws for anything that cannot go into a rack. */
+function resolvePlacements<T extends Omit<RackPlacement, 'rackId'>>(ws: WorkspaceSession, placements: T[]) {
+  if (placements.length > MAX_BATCH_PLACEMENTS) {
     throw new Error(`At most ${MAX_BATCH_PLACEMENTS} placements per call.`);
   }
-  const resolved = opts.placements.map((placement) => {
+  const resolved = placements.map((placement) => {
     const aliasTemplateId = storagePhysicalTemplateIds(ws).get(placement.sessionId);
     const target = ws.configurations.get(placement.sessionId) ?? [...ws.configurations.values()].find((session) =>
       session.configurationId === (aliasTemplateId ?? placement.sessionId));
@@ -348,16 +346,22 @@ async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
     if (ws.rackArea.some((rack) => rack.id === target.configurationId)) {
       throw new Error('A rack cabinet cannot be placed inside another rack.');
     }
-    if (!ws.rackArea.some((r) => String(r['id']) === placement.rackId)) {
-      throw new Error(`Rack ${placement.rackId} not found in this workspace. Add one with dcsc_rack_add.`);
-    }
     return { ...placement, target, physicalId: aliasTemplateId ? placement.sessionId : target.configurationId };
   });
-  const batched = (entry: { sessionId: string }, message: string): string =>
-    resolved.length === 1 ? message : `${entry.sessionId}: ${message}`;
   const duplicate = resolved.find((entry, index) =>
     resolved.findIndex(other => other.physicalId === entry.physicalId) !== index);
   if (duplicate) throw new Error(`${duplicate.sessionId} appears more than once in this batch.`);
+  return resolved;
+}
+
+async function placeManyInRackDraft(rt: Runtime, ws: WorkspaceSession,
+  opts: { placements: RackPlacement[]; ctx: RequestCtx }): Promise<LayoutResult> {
+  if (opts.placements.length === 0) throw new Error('Give at least one placement.');
+  const missing = opts.placements.find(placement => !ws.rackArea.some(rack => String(rack['id']) === placement.rackId));
+  if (missing) throw new Error(`Rack ${missing.rackId} not found in this workspace. Add one with dcsc_rack_add.`);
+  const resolved = resolvePlacements(ws, opts.placements);
+  const batched = (entry: { sessionId: string }, message: string): string =>
+    resolved.length === 1 ? message : `${entry.sessionId}: ${message}`;
 
   // One envelope lookup for every distinct product in the batch.
   const requests = new Map<string, ReturnType<typeof buildEnvelopeRequest>>();

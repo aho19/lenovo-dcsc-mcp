@@ -71,8 +71,7 @@ it('retains authoritative auto-derived selections through configure, export, res
     (record['derivePart'] as Obj)['targetWorkspaceId'] = id;
     record['appliedConfigurations'] = [id];
   }
-  vi.spyOn(service.http, 'send').mockImplementation(async (request) => {
-    if (request.endpoint === 'rack_recustomize') return { raw: { configurations: [hydrated] } } as never;
+  vi.spyOn(service.http, 'send').mockImplementation(async () => {
     const accepted = structuredClone(hydrated);
     (accepted.tabs![0]!.subTabs![0]!.sections![0]! as Obj)['results'] = [{ code: 'CE6L', quantity: 1 }];
     accepted.totalPrice = 12_881.01;

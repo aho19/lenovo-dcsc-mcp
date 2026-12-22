@@ -454,6 +454,8 @@ export function acceptDerivedWorkspaceConfigurations(ws: WorkspaceSession, respo
     response = { ...wrapper, configurations: (wrapper.configurations as RawConfiguration[])
       .map(configuration => configuration && typeof configuration === 'object' && !Array.isArray(configuration)
         ? withDerivedPlacements(configuration, wrapper) : configuration) };
+    const recalculated = new Set((wrapper.configurations as RawConfiguration[]).map(configuration => configuration?.id));
+    for (const session of ws.configurations.values()) if (recalculated.has(session.configurationId)) session.primed = true;
   }
   const aliases = new Map([...storagePhysicalTemplateIds(ws)].filter(([id, template]) => id !== template));
   const current = [...ws.configurations.values()].map(session => session.raw);
@@ -500,7 +502,6 @@ export function acceptWorkspaceConfigurations(ws: WorkspaceSession, values: unkn
       ...Object.fromEntries(['selectedStorageNetwork', 'selectedTopologies', 'nodeRole', 'name']
         .filter(key => Object.hasOwn(session.raw, key)).map(key => [key, structuredClone(session.raw[key])])),
     };
-    session.primed = true;
     session.index = buildIndex(session.raw);
     session.reduced = reduceConfiguration(session.raw, id, hardwareModeFamily(session.mode), ws.solution.solutionMode);
   }

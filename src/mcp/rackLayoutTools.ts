@@ -167,6 +167,13 @@ function projectPduListing(service: DcscService, session: string, result: Awaite
   };
 }
 
+function quantityWarning(service: DcscService, placed: Array<{ configuration: string }>): { quantityWarning?: string } {
+  const multiples = placed.map(entry => entry.configuration).filter(id => (service.sessions.get(id)?.raw.quantity ?? 1) > 1);
+  return multiples.length === 0 ? {} : { quantityWarning:
+    `${multiples.join(', ')} have quantity above 1, but placement added ONE item each to the rack. ` +
+    'Use action clone with a count and place each copy to model the real cabinet.' };
+}
+
 export function registerRackLayoutTools(server: McpServer, service: DcscService): void {
 
   server.registerTool(
@@ -230,7 +237,7 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
         const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision,
           args.contents?.map(entry => ({ sessionId: entry.configuration, position: entry.uPosition })));
         const workspace = service.sessions.getWorkspace(workspaceId)!;
-        return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace) };
+        return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace), ...quantityWarning(service, args.contents ?? []) };
       }, 'dcsc_rack_add failed'),
   );
 
@@ -278,11 +285,8 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
           placements: args.placements.map(entry => ({ rackId: entry.rackId, sessionId: entry.configuration,
             ...(entry.uPosition !== undefined ? { position: entry.uPosition } : {}) })),
           expectedRevision: args.expectedRevision, ctx });
-        const multiples = args.placements.filter(entry => (service.sessions.get(entry.configuration)?.raw.quantity ?? 1) > 1)
-          .map(entry => entry.configuration);
-        return layoutResult(layout, { placed: args.placements.length, ...(args.action === 'place' && multiples.length ? { quantityWarning:
-          `${multiples.join(', ')} have quantity above 1, but placement added ONE item each to the rack. ` +
-          'Use action clone with a count and place each copy to model the real cabinet.' } : {}) });
+        return layoutResult(layout, { placed: args.placements.length,
+          ...(args.action === 'place' ? quantityWarning(service, args.placements) : {}) });
       }
       if (args.placements) throw new Error('placements applies to actions place and move only.');
       switch (args.action) {
