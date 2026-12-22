@@ -64,7 +64,7 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Start configuring',
       description:
-        'Opens a configuration, reference solution, software or services basket, or loads the Unconfigured options of a session. Pass session to add to an existing workspace.',
+        'Opens a configuration, reference solution, software or services basket, or loads the Unconfigured options of a session.',
       inputSchema: {
         mode: z.enum(LAUNCH_MODES).optional().default('cto')
           .describe('cto, lfo (preconfigured) or lfo-as-cto for hardware; reference-solution; software; services; unconfigured.'),
@@ -77,8 +77,8 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
         solutionMode: z.string().optional(),
         replace: z.boolean().optional().default(false).describe('Software and services: reset the basket.'),
         refresh: z.boolean().optional().default(false).describe('Software and services: reload the catalog and keep selections.'),
-        productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: quantity of the serviced product.'),
-        productDescription: z.string().optional().describe('Services: description of the serviced product.'),
+        productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: serviced product quantity.'),
+        productDescription: z.string().optional().describe('Services: serviced product description.'),
         subCategory: z.string().optional().default('Point of Sale').describe('Services: sub-category.'),
       },
     },

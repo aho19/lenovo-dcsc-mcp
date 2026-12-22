@@ -223,7 +223,7 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
     {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Add a rack',
-      description: 'Adds a rack cabinet (rackCode from dcsc_rack_get), optionally with contents (Add Container). Returns the validated layout.',
+      description: 'Adds a rack cabinet (rackCode from dcsc_rack_get), optionally with contents (Add Container).',
       inputSchema: {
         session: z.string().describe('Workspace or configuration handle.'),
         rackCode: z.string().describe('E.g. "7D6DCTO1WW".'),
@@ -247,7 +247,7 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       title: 'Edit rack contents',
       description:
-        'Rack layout edits; quantity copies a whole rack. Returns the validated layout.',
+        'Rack layout edits; quantity copies a whole rack.',
       inputSchema: {
         session: z.string().describe('Workspace handle, or a configuration handle in it.'),
         action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel', 'quantity']),
