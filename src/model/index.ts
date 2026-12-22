@@ -323,8 +323,13 @@ export interface FeatureSearchOptions {
   offset?: number | undefined;
 }
 
+/** An option as listed: one row per part, with the further sections that offer it on the same terms. */
+export type ListedFeature = IndexedFeature & { otherSections?: string[] };
+
 export interface FeatureSearchResult {
-  items: IndexedFeature[];
+  items: ListedFeature[];
+  /** False when a query had no match containing all of its terms, so items are partial matches or empty. */
+  matchedAllTerms: boolean;
   total: number;
   offset: number;
   limit: number;
@@ -358,8 +363,14 @@ export function searchFeatures(
   else if (opts.filter === 'selectable') pool = pool.filter((f) => f.max > 0);
 
   if (tokens.length === 0) {
-    return { items: pool.slice(offset, offset + limit), total: pool.length, offset, limit };
+    const listed = mergeSections(pool);
+    return { items: listed.slice(offset, offset + limit), matchedAllTerms: true, total: listed.length, offset, limit };
   }
+
+  const hasAllTerms = (f: IndexedFeature) => tokens.every((token) => f.haystack.includes(token));
+  const complete = pool.filter(hasAllTerms);
+  const matchedAllTerms = complete.length > 0;
+  if (matchedAllTerms) pool = complete;
 
   const scored: Array<{ f: IndexedFeature; score: number }> = [];
   for (const f of pool) {
@@ -374,10 +385,25 @@ export function searchFeatures(
   }
   scored.sort((a, b) => b.score - a.score || a.f.code.localeCompare(b.f.code));
 
+  const listed = mergeSections(scored.map((s) => s.f));
   return {
-    items: scored.slice(offset, offset + limit).map((s) => s.f),
-    total: scored.length,
+    items: listed.slice(offset, offset + limit),
+    matchedAllTerms,
+    total: listed.length,
     offset,
     limit,
   };
+}
+
+/** A drive recurs in every controller and array section; selected rows stay separate because each is its own selection. */
+function mergeSections(features: IndexedFeature[]): ListedFeature[] {
+  const rows = new Map<string, ListedFeature>();
+  for (const f of features) {
+    const terms = [f.code, f.tab, f.description, f.unitPrice, f.max, f.selectedQty > 0 ? f.section : ''];
+    const key = JSON.stringify(terms);
+    const row = rows.get(key);
+    if (row) (row.otherSections ??= []).push(f.section);
+    else rows.set(key, { ...f });
+  }
+  return [...rows.values()];
 }

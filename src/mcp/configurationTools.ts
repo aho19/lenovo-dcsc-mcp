@@ -8,7 +8,7 @@ import {
 import { featureSpecs, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
 import { applySelections } from '../app/launch.js';
 import { assertWorkspaceRevision, linkedGroup } from '../app/serviceHelpers.js';
-import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+import { PAGE_BYTE_BUDGET, RESPONSE_BYTE_BUDGET } from '../config/constants.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
 import { resolveSection, searchFeatures } from '../model/index.js';
@@ -19,11 +19,14 @@ import {
   projectResourceTrackers,
   projectSummary,
   projectTab,
+  summarizeRuleErrors,
 } from '../model/project.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import type { DcscService } from './service.js';
 import { requireSession, writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
+
+const MAX_REPORTED_RULE_ERRORS = 5;
 
 const expectedRevision = z.number().int().min(1).optional().describe('Workspace revision.');
 
@@ -43,10 +46,10 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           .optional().default('summary'),
         query: z.string().optional().describe('options: free text, e.g. "64gb rdimm" or a feature code.'),
         tab: z.string().optional().describe('options: tab title, e.g. "Processors".'),
-        section: z.string().optional().describe('options: section id from a tab listing.'),
+        section: z.string().optional().describe('options: section id, name or title.'),
         filter: z.enum(['all', 'selected', 'selectable']).optional().default('all').describe('options: which options to list.'),
         codes: z.array(z.string()).min(1).max(10).optional().describe('features: option codes to detail.'),
-        upstream: z.boolean().optional().describe('features: also fetch lead times, lifecycle dates and price breakdown from DCSC.'),
+        upstream: z.boolean().optional().describe('features: also fetch supply status, lifecycle dates and prices from DCSC.'),
         sinceRevision: z.number().int().optional().describe('explain: compare against this configuration revision.'),
         recommendation: z.enum(['subtab', 'summary', 'smart-lfo']).optional().default('subtab').describe('recommendations: which kind.'),
         country: z.string().optional().describe('recommendations smart-lfo: 2-letter country code.'),
@@ -84,14 +87,17 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
                 tab: args.tab, currency: session.locale.currency,
               }) };
             }
+            const section = args.section && (resolveSection(session.index, args.section)?.id ?? args.section);
             const found = searchFeatures(session.index, {
               ...(args.query !== undefined ? { query: args.query } : {}),
               ...(args.tab !== undefined ? { tab: args.tab } : {}),
-              ...(args.section !== undefined ? { section: args.section } : {}),
+              ...(section !== undefined ? { section } : {}),
               filter: args.filter,
               limit: args.limit,
               offset: args.offset,
             });
+            const isMissingFromConfiguration = !found.matchedAllTerms &&
+              !searchFeatures(session.index, { query: args.query, limit: 1 }).matchedAllTerms;
             return projectOptions({
               sessionId: session.id,
               revision: workspace.revision,
@@ -101,10 +107,12 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
               offset: found.offset,
               limit: found.limit,
               index: session.index,
-              ...(args.section !== undefined ? { section: args.section } : {}),
+              ...(section !== undefined ? { section } : {}),
               ...(args.query !== undefined ? { query: args.query } : {}),
               ...(args.tab !== undefined ? { tab: args.tab } : {}),
               filter: args.filter,
+              ...(isMissingFromConfiguration ? { hint: `No option matches every search term. This configuration is in ${session.solution.solutionMode} mode and ` +
+                'other solution modes offer different parts: dcsc_search kind products lists the modes of a product in availableIn, and dcsc_launch opens it with solutionMode.' } : {}),
             });
           }
           case 'selections': {
@@ -138,13 +146,24 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
               code,
               detail: projectFeatureDetail(session.index, session.raw, code) ?? null,
             }));
-            return {
-              ...header,
-              currency: session.locale.currency,
-              features: found,
-              notFound: found.filter((f) => f.detail === null).map((f) => f.code),
-              ...(args.upstream ? { upstream: (await featureSpecs(service, { session: session.id, codes: args.codes })).features } : {}),
+            const upstream = args.upstream
+              ? (await featureSpecs(service, { session: session.id, codes: args.codes })).features : undefined;
+            const project = (count: number) => {
+              const page = found.slice(0, count);
+              const codes = new Set(page.map((f) => f.code));
+              return {
+                ...header,
+                currency: session.locale.currency,
+                features: page,
+                notFound: page.filter((f) => f.detail === null).map((f) => f.code),
+                ...(upstream ? { upstream: upstream.filter((spec) => codes.has(spec.code)) } : {}),
+                ...(count < found.length ? { next: { tool: 'dcsc_configuration_get', arguments: { session: session.id,
+                  view: 'features', codes: found.slice(count).map((f) => f.code), upstream: args.upstream } } } : {}),
+              };
             };
+            let count = found.length;
+            while (count > 1 && jsonBytes(project(count)) > PAGE_BYTE_BUDGET) count--;
+            return project(count);
           }
           case 'errors': {
             const errors = projectConfigurationErrors(session.index);
@@ -171,7 +190,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Change a configuration',
       description:
-        'Applies option changes in one round trip and returns the diff, including changes DCSC made itself. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
+        'Applies option changes in one round trip and returns the diff, including changes DCSC made itself, and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
       inputSchema: {
         session: z.string(),
         changes: z
@@ -265,7 +284,8 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
         const connectionsStale = current.serverState.connectionGraphInvalidation !== undefined;
         const priceAfter = extendedPrice(session);
         const totalPrice = configurationListPrice(session.raw);
-        return {
+        const ruleErrors = summarizeRuleErrors(projectConfigurationErrors(session.index));
+        const response = {
           ...writeHeader(service, args.session),
           configurationRevision: session.revision,
           ...(connectionsStale ? { connectionGraphStale: true } : {}),
@@ -281,6 +301,18 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           priceType: 'LIST',
           ...diffResult,
         };
+        const withRuleErrors = (reported: number) => ({
+          ...response,
+          ruleErrorCount: ruleErrors.length,
+          ...(ruleErrors.length > 0 ? { ruleErrors: ruleErrors.slice(0, reported),
+            next: { tool: 'dcsc_configuration_get', arguments: { session: session.id, view: 'errors' } } } : {}),
+        });
+        // The change is already applied, so its response must not fail over the size of the error report.
+        for (let reported = Math.min(ruleErrors.length, MAX_REPORTED_RULE_ERRORS); reported >= 0; reported--) {
+          const result = withRuleErrors(reported);
+          if (jsonBytes(result) <= RESPONSE_BYTE_BUDGET) return result;
+        }
+        return response;
       }, 'dcsc_configure failed'),
   );
 

@@ -1,4 +1,5 @@
 import type { DcscHttpClient, RequestCtx } from '../http/request.js';
+import { summarizeSupply, type SupplySummary } from './supplyStatus.js';
 
 export interface FeaturePriceDetail {
   priceTypeId: number;
@@ -96,7 +97,7 @@ export interface FeatureSpecSummary {
     withdrawnDate?: string | undefined;
     isWithdrawn: boolean;
   };
-  supply: {
+  supply: Partial<SupplySummary> & {
     shippingStatus?: string[] | undefined;
     shipDate?: string | undefined;
   };
@@ -136,6 +137,7 @@ export function summarizeFeatureSpec(detail: UpstreamFeatureDetail): FeatureSpec
       isWithdrawn: checkWithdrawn(detail.withdrawnDate),
     },
     supply: {
+      ...summarizeSupply(detail.shippingStatus),
       shippingStatus: detail.shippingStatus,
       shipDate: detail.shipDate,
     },
