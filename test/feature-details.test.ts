@@ -13,6 +13,7 @@ import {
   fetchSummaryRecommendations,
   type SubTabRecommendation,
 } from '../src/domain/recommendations.js';
+import { describeSupply } from '../src/domain/supplyStatus.js';
 import { reduceConfiguration } from '../src/domain/reduce.js';
 import type { RawConfiguration } from '../src/model/types.js';
 
@@ -161,36 +162,18 @@ describe('Feature Details & Smart Recommendations (R4)', () => {
   });
 
   describe('summarizeFeatureSpec', () => {
-    it('summarizes lifecycle, supply, commercial, and pricing flags accurately', () => {
-      const summary1 = summarizeFeatureSpec(mockUpstreamFeatures[0]!);
-      expect(summary1.code).toBe('BYW4');
-      expect(summary1.lifecycle.announceDate).toBe('2023-12-14');
-      expect(summary1.lifecycle.withdrawnDate).toBe('2999-12-31');
-      expect(summary1.lifecycle.isWithdrawn).toBe(false);
-      expect(summary1.supply.shippingStatus).toEqual(['51', '51', '51', '51', '51', '51']);
-      expect(summary1.supply.level).toBe('constrained');
-      expect(summary1.supply.periods).toBeUndefined();
-      expect(summary1.supply.shipDate).toBe('2024-01-15');
-      expect(summary1.commercial.topChoice).toBe(true);
-      expect(summary1.commercial.recommendedFeature).toBe(true);
-      expect(summary1.commercial.marketingTag).toEqual(['BestValue', 'NewGeneration']);
-      expect(summary1.pricing.unitPrice).toBe(1354.5);
-      expect(summary1.attributes).toEqual({ Sockets: '1', TDP: '150W' });
-
-      const summary2 = summarizeFeatureSpec(mockUpstreamFeatures[1]!);
-      expect(summary2.code).toBe('OLD1');
-      expect(summary2.lifecycle.withdrawnDate).toBe('2021-05-01');
-      expect(summary2.lifecycle.isWithdrawn).toBe(true);
-      expect(summary2.commercial.topChoice).toBe(false);
-      expect(summary2.supply.level).toBeUndefined();
+    it('keeps supply, dates and the flags that apply, and drops an open-ended withdrawal date', () => {
+      expect(summarizeFeatureSpec(mockUpstreamFeatures[0]!)).toMatchObject({ code: 'BYW4', supply: 'constrained',
+        announced: '2023-12-14', topChoice: true, recommended: true, marketingTags: ['BestValue', 'NewGeneration'] });
+      expect(summarizeFeatureSpec(mockUpstreamFeatures[0]!)).not.toHaveProperty('withdraws');
+      expect(summarizeFeatureSpec(mockUpstreamFeatures[1]!)).toEqual({ code: 'OLD1', description: 'Legacy Controller',
+        supply: 'unknown', withdraws: '2021-05-01' });
     });
 
-    it('reports the four-week status as overall and names the periods that differ', () => {
-      const { supply } = summarizeFeatureSpec({ code: 'C46P', description: 'Backplane',
-        shippingStatus: ['10', '10', '30', '30', '99', '30'] });
-      expect(supply).toMatchObject({ level: 'at-risk', description: 'Supply availability risk', periods: {
-        'week 1': 'available', 'week 2': 'available', 'weeks 3-4': 'at-risk', 'weeks 5-8': 'at-risk',
-        'weeks 9-13': 'unknown', 'next 4 weeks': 'at-risk' } });
+    it('reports the four-week status first and names the periods that differ', () => {
+      expect(describeSupply(['10', '10', '30', '30', '99', '30']))
+        .toBe('at-risk (available week 1-2, at-risk week 3-8, unknown week 9-13)');
+      expect(describeSupply(['10', '10', '10', '10', '10', '10'])).toBe('available');
     });
   });
 
@@ -385,8 +368,7 @@ describe('Feature Details & Smart Recommendations (R4)', () => {
       expect(body.ctoCode).toBe('7D73CTO1WW');
       expect(body.count).toBe(2);
       expect(body.features[0]?.code).toBe('BYW4');
-      expect(body.features[0]?.supply.shippingStatus).toEqual(['51', '51', '51', '51', '51', '51']);
-      expect(body.features[0]?.commercial.topChoice).toBe(true);
+      expect(body.features[0]).toMatchObject({ supply: 'constrained', topChoice: true });
     });
 
     it('calls smartRecommendations for both smart-lfo and summary recommendations', async () => {

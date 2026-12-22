@@ -50,7 +50,7 @@ export default {
     await step('mcp', async () => {
       const codes: string[] = [];
       for await (const page of pages(mcp, { tool: 'dcsc_search',
-        arguments: { search: { kind: 'serviceProducts', query: SEARCH_TEXT, limit: SEARCH_PAGE_SIZE } } })) {
+        arguments: { kind: 'serviceProducts', query: SEARCH_TEXT, limit: SEARCH_PAGE_SIZE } })) {
         codes.push(...array(page['products']).map(row => String(object(row)['code'])));
       }
       compare('product-search', native.productSearch, [...new Set(codes)].sort());

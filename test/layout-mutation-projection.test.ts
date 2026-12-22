@@ -68,7 +68,6 @@ describe('bounded layout mutation results', () => {
     }));
     expect(placed['compacted']).toBeUndefined();
     expect(placed).toMatchObject({
-      rackCount: 1, unplacedCount: 1, errorCount: 1,
       racks: [{ items: [{ id: 'node', code: 'NODE' }] }],
       unplaced: [{ id: 'loose', code: 'LOOSE' }],
       errors: [{ code: 'INFO', message: 'Small layout message' }],
@@ -77,7 +76,7 @@ describe('bounded layout mutation results', () => {
     const edited = resultJson(await handlers.get('dcsc_rack_edit')!({
       session: workspace.id, action: 'arrange', contents: 'unplace',
     }));
-    expect(edited).toMatchObject({ rackCount: 1, unplacedCount: 1, errorCount: 1 });
+    expect(edited).toMatchObject({ racks: [{ rackId: 'rack-1', usedU: 1 }], unplaced: [{ id: 'loose' }] });
   });
 
   it('compacts a large accepted add-rack result and pages retained raw layout errors', async () => {
@@ -109,12 +108,9 @@ describe('bounded layout mutation results', () => {
     expect(projected).toMatchObject({
       compacted: true, rackCount: 60, unplacedCount: 30, errorCount: 40,
     });
-    const pages = projected['pages'] as Record<string, { total: number; inspect: Link }>;
-    expect(pages['racks']).toMatchObject({ total: 60 });
-    expect(pages['unplaced']).toMatchObject({ total: 30 });
-    expect(pages['errors']).toMatchObject({ total: 40 });
-
-    const errorPage = resultJson(await handlers.get('dcsc_workspace_get')!(pages['errors']!.inspect.arguments));
+    expect(projected['racks']).toMatchObject([{ rackId: 'rack-0', descriptionTruncated: true, itemCount: 20 }, {}, {}]);
+    const inspect = projected['inspect'] as Link;
+    const errorPage = resultJson(await handlers.get('dcsc_workspace_get')!({ ...inspect.arguments, path: ['layoutErrors'] }));
     expect(errorPage).toMatchObject({ path: ['layoutErrors'], total: 40 });
     expect((errorPage['items'] as Array<Record<string, unknown>>)[0]).toHaveProperty('next');
   });

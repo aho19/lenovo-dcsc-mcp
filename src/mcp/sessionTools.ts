@@ -40,16 +40,6 @@ const pageOffset = z.number().int().min(0).optional().default(0);
 const pageLimit = z.number().int().min(1).max(1000).optional().default(20);
 const detailPath = z.array(z.string()).optional().describe('From a continuation.');
 
-const workspaceViewSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('summary'), path: detailPath, offset: pageOffset, limit: pageLimit }),
-  z.object({ kind: z.literal('layout'), path: detailPath, offset: pageOffset, limit: pageLimit }),
-  z.object({ kind: z.literal('baskets'), basket: z.enum(BASKETS).optional().describe('The basket to read when the workspace holds several.'),
-    offset: pageOffset, limit: pageLimit }),
-  z.object({ kind: z.literal('history') }),
-  z.object({ kind: z.literal('validation'), jobId: z.string().optional().describe('One saved job to inspect.'), path: detailPath,
-    offset: pageOffset, limit: pageLimit }),
-]);
-
 const compareSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('scenarios'), sessions: z.array(z.string()).min(2).max(6).describe('Session or workspace ids.'),
     nodes: z.number().int().min(1).max(10000).optional().describe('Scale each scenario to this many nodes.') }),
@@ -284,23 +274,28 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
         'Reads a configuration or workspace: summary, rack and floor layout, standalone baskets, undo history or saved validation jobs. Follow continuations.',
       inputSchema: {
         session: z.string(),
-        view: workspaceViewSchema.optional().describe('What to read; default summary.'),
-        expectedRevision: z.number().int().min(1).optional().describe('From a continuation.'),
+        view: z.enum(['summary', 'layout', 'baskets', 'history', 'validation']).optional().default('summary'),
+        path: detailPath.describe('Collection to page: a key of totals, e.g. ["cables"], or from a continuation. Needs expectedRevision.'),
+        jobId: z.string().optional().describe('validation: one saved job.'),
+        basket: z.enum(BASKETS).optional().describe('baskets: which one, when there are several.'),
+        offset: pageOffset,
+        limit: pageLimit,
+        expectedRevision,
       },
     },
     async (args) =>
       guard(async () => {
-        const view = args.view ?? { kind: 'summary' as const, offset: 0, limit: 20 };
-        switch (view.kind) {
+        const { view = 'summary', path, offset = 0, limit = 20 } = args;
+        switch (view) {
           case 'history': return inspectHistory(service, args.session);
-          case 'baskets': return inspectBaskets(service, { session: args.session, basket: view.basket, offset: view.offset, limit: view.limit });
+          case 'baskets': return inspectBaskets(service, { session: args.session, basket: args.basket, offset, limit });
           case 'validation': {
             const workspace = requireWorkspaceOf(service, args.session);
             return { session: args.session, revision: workspace.revision,
-              ...inspectValidationJobs(service, { session: args.session, jobId: view.jobId, path: view.path ?? [], offset: view.offset, limit: view.limit }) };
+              ...inspectValidationJobs(service, { session: args.session, jobId: args.jobId, path: path ?? [], offset, limit }) };
           }
-          default: return inspectWorkspace(service, { session: args.session, view: view.kind, path: view.path, offset: view.offset,
-            limit: view.limit, expectedRevision: args.expectedRevision });
+          default: return inspectWorkspace(service, { session: args.session, view, path, offset,
+            limit, expectedRevision: args.expectedRevision });
         }
       }, 'dcsc_workspace_get failed'),
   );

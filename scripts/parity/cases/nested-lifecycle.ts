@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { inspectExportWorkbook } from '../../lib/xlsx-inspection.js';
 import { readJsonProjection } from '../../lib/read-json-projection.js';
+import { optionRows } from '../continuations.js';
 import type { Harness, Json, ParityCase } from '../harness.js';
 import { rows } from '../rackUi.js';
 import { object } from '../softwareSummaryUi.js';
@@ -107,7 +108,7 @@ export default {
       const info = await mcp.call('dcsc_workspace_get', { session: workspace });
       const detail = (detailPath: string[], type: 'object' | 'array') => readJsonProjection(
         (tool, args) => mcp.call(tool, args), { tool: 'dcsc_workspace_get',
-          arguments: { session: workspace, expectedRevision: Number(info['revision']), view: { kind: 'layout', path: detailPath, offset: 0, limit: 50 } } }, type);
+          arguments: { session: workspace, expectedRevision: Number(info['revision']), view: 'layout', path: detailPath, offset: 0, limit: 50 } }, type);
       return {
         configurations: rows(info['configurations']).map(item => ({ id: item['id'], productCode: item['productCode'], quantity: item['quantity'] })),
         rackArea: await detail(['rawRackArea'], 'array'), nonRackArea: await detail(['rawNonRackArea'], 'array'),
@@ -163,10 +164,10 @@ export default {
 
     await step('independent-copy-edit', async () => {
       const options = await mcp.call('dcsc_configuration_get', { session: copySession, view: 'options', query: 'processor', limit: 100 });
-      const choice = rows(options['options']).find(option => option['selected'] !== true && option['sectionId'] && option['code']);
+      const choice = optionRows(options).find(option => !option['sel'] && option['section'] && option['code']);
       assert(choice, 'No alternate processor option was available for the copied node.');
       const before = saved(workspace);
-      await mcp.call('dcsc_configure', { session: copySession, changes: [{ section: choice['sectionId'], code: choice['code'], quantity: 1 }] });
+      await mcp.call('dcsc_configure', { session: copySession, changes: [{ section: choice['section'], code: choice['code'], quantity: 1 }] });
       const after = saved(workspace);
       compare('copy-edit-isolated', { sourceUnchanged: true, copyChanged: true },
         { sourceUnchanged: JSON.stringify(configBySession(after, nodeSession)['raw']) === JSON.stringify(configBySession(before, nodeSession)['raw']),

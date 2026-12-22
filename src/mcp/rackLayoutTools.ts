@@ -17,12 +17,8 @@ import { guard } from './toolSupport.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 
-/**
- * Presents a rack layout the way an architect reads one.
- *
- * Everything here is DCSC's verdict, not ours — in particular `unplaced` and
- * `errors`, which are how the server says a placement was refused.
- */
+const LAYOUT_PREVIEW_ROWS = 3;
+
 /** One rack group: the rack, what it holds, and the list price of one and of all copies. */
 function rackQuantityResult(workspace: WorkspaceSession, rackId: string, quantity: number): Record<string, unknown> {
   const rack = workspace.rackArea.find(candidate => candidate.id === rackId)!;
@@ -35,24 +31,18 @@ function rackQuantityResult(workspace: WorkspaceSession, rackId: string, quantit
     rackId, code: rack.code, quantity, configurationsPerRack: members.length,
     rackUnitListPrice: priceAvailable ? unitPrice : null,
     rackGroupListPrice: priceAvailable ? Math.round(unitPrice * quantity * 100) / 100 : null,
-    priceAvailable, currency: workspace.locale.currency, priceType: 'LIST',
-    note: 'The copies are floor-grid clones of this rack, as on the website: they follow its contents and appear in the Summary, Quote and XML export. Edit the rack itself, not the copies.',
+    currency: workspace.locale.currency,
   };
 }
 
+/**
+ * Presents a rack layout the way an architect reads one.
+ *
+ * Everything here is DCSC's verdict, not ours — in particular `unplaced` and
+ * `errors`, which are how the server says a placement was refused.
+ */
 export function projectLayout(layout: LayoutResult, workspace: WorkspaceSession): Record<string, unknown> {
   const unstable = layout.racks.filter((r) => r.stableStatus && r.stableStatus !== 'PASSED');
-  const page = (path: string[]) => ({
-    tool: 'dcsc_workspace_get',
-    arguments: {
-      session: workspace.id,
-      view: 'layout',
-      expectedRevision: workspace.revision,
-      path,
-      offset: 0,
-      limit: 20,
-    },
-  });
   const quantities = rackQuantities(workspace);
   const rackRows = layout.racks.map((r) => ({
     rackId: r.id,
@@ -68,16 +58,8 @@ export function projectLayout(layout: LayoutResult, workspace: WorkspaceSession)
   }));
   const full: Record<string, unknown> = {
     racks: rackRows,
-    rackCount: layout.racks.length,
-    unplaced: layout.unplaced,
-    unplacedCount: layout.unplaced.length,
-    errors: layout.errors,
-    errorCount: layout.errors.length,
-    pages: {
-      racks: { total: layout.racks.length, inspect: page(['rawRackArea']) },
-      unplaced: { total: layout.unplaced.length, inspect: page(['rawNonRackArea']) },
-      errors: { total: layout.errors.length, inspect: page(['layoutErrors']) },
-    },
+    ...(layout.unplaced.length > 0 ? { unplaced: layout.unplaced } : {}),
+    ...(layout.errors.length > 0 ? { errors: layout.errors } : {}),
     ...(layout.unplaced.length > 0
       ? {
           warning:
@@ -101,57 +83,23 @@ export function projectLayout(layout: LayoutResult, workspace: WorkspaceSession)
     : value.length <= 160
       ? { value, truncated: false }
       : { value: value.slice(0, 160), truncated: true };
-  const compactRacks = layout.racks.slice(0, 3).map((rack, index) => {
-    const detail = page(['rawRackArea', String(index)]);
-    const row: Record<string, unknown> = {
-      sizeU: rack.sizeU, usedU: rack.usedU, freeU: rack.freeU,
-      totalWeightKg: rack.totalWeightKg, stability: rack.stableStatus,
-      itemCount: rack.items.length, errorCount: rack.errors.length, detail,
-    };
-    for (const [field, value] of [['rackId', rack.id], ['code', rack.code], ['description', rack.description]] as const) {
-      const clipped = clip(value);
-      if (clipped.value !== undefined) row[field] = clipped.value;
-      if (clipped.truncated) row[`${field}Truncated`] = true;
-    }
-    return row;
-  });
-  const compactUnplaced = layout.unplaced.slice(0, 3).map((item, index) => {
-    const detail = page(['rawNonRackArea', String(index)]);
-    const row: Record<string, unknown> = { detail };
-    for (const [field, value] of [['id', item.id], ['code', item.code], ['description', item.description]] as const) {
-      const clipped = clip(value);
-      if (clipped.value !== undefined) row[field] = clipped.value;
-      if (clipped.truncated) row[`${field}Truncated`] = true;
-    }
-    return row;
-  });
-  const compactErrors = layout.errors.slice(0, 3).map((error, index) => {
-    const detail = page(['layoutErrors', String(index)]);
-    const row: Record<string, unknown> = { detail };
-    for (const [field, value] of [['code', error.code], ['message', error.message]] as const) {
-      const clipped = clip(value);
-      if (clipped.value !== undefined) row[field] = clipped.value;
-      if (clipped.truncated) row[`${field}Truncated`] = true;
-    }
-    return row;
-  });
+  const preview = <T extends object>(row: T, fields: ReadonlyArray<keyof T & string>): Record<string, unknown> => {
+    const clipped = Object.fromEntries(fields.map(field => [field, clip(row[field] as string | undefined)]));
+    return { ...Object.fromEntries(Object.entries(clipped).filter(([, text]) => text.value !== undefined).map(([field, text]) => [field, text.value])),
+      ...Object.fromEntries(Object.entries(clipped).filter(([, text]) => text.truncated).map(([field]) => [`${field}Truncated`, true])) };
+  };
   const compact: Record<string, unknown> = {
-    racks: compactRacks,
+    racks: rackRows.slice(0, LAYOUT_PREVIEW_ROWS).map(({ items, ...rack }) => ({
+      ...rack, ...preview(rack, ['rackId', 'code', 'description']), itemCount: items.length })),
     rackCount: layout.racks.length,
-    racksReturned: compactRacks.length,
-    unplaced: compactUnplaced,
+    unplaced: layout.unplaced.slice(0, LAYOUT_PREVIEW_ROWS).map(item => preview(item, ['id', 'code', 'description'])),
     unplacedCount: layout.unplaced.length,
-    unplacedReturned: compactUnplaced.length,
-    errors: compactErrors,
+    errors: layout.errors.slice(0, LAYOUT_PREVIEW_ROWS).map(error => preview(error, ['code', 'message'])),
     errorCount: layout.errors.length,
-    errorsReturned: compactErrors.length,
-    pages: full['pages'],
     compacted: true,
-    ...(layout.unplaced.length > 0
-      ? { warning: `DCSC could not place ${layout.unplaced.length} item(s) in a rack. Follow pages.unplaced for the complete accepted state.` }
-      : {}),
+    inspect: { tool: 'dcsc_workspace_get', arguments: { session: workspace.id, view: 'layout', expectedRevision: workspace.revision } },
     ...(unstable.length > 0
-      ? { stabilityWarning: `Centre-of-gravity check returned ${unstable.length} non-passing rack verdict(s). Follow pages.racks for complete details.` }
+      ? { stabilityWarning: `Centre-of-gravity check returned ${unstable.length} non-passing rack verdict(s).` }
       : {}),
   };
   if (jsonBytes(compact) > PAGE_BYTE_BUDGET) {
@@ -247,15 +195,14 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
         if (session && args.solutionMode && (await service.resolveSolution(ctx, args.solutionMode)).solutionMode !== solution.solutionMode) throw new Error('solutionMode conflicts with the selected configuration.');
         const hardwareType = args.hardwareType ?? 'rack';
         const racks = await fetchRackCabinets(service.http, { ...ctx, solution }, masterCode, hardwareType);
-        const result = projectCatalogPage({
+        return projectCatalogPage({
           tool: 'dcsc_rack_get', collection: 'racks', context: ctx.locale,
           arguments: { session: args.session, productCode: args.productCode, solutionMode: solution.solutionMode, hardwareType },
           offset: args.offset, limit: args.limit, path: args.path,
           expectedCatalogFingerprint: args.expectedCatalogFingerprint, items: racks.map(rack => ({ ...rack })),
-          base: { solutionMode: solution.solutionMode, hardwareType, total: racks.length, compatibleWith: masterCode ?? null,
-            offset: args.offset },
+          base: { solutionMode: solution.solutionMode, hardwareType, total: racks.length,
+            ...(masterCode !== undefined ? { compatibleWith: masterCode } : {}) },
         });
-        return args.path !== undefined ? result : { ...result, returned: (result.page as Record<string, unknown>).returned };
       }, 'dcsc_rack_get failed'),
   );
 
@@ -470,9 +417,11 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
           ...(args.cordCode !== undefined ? { cordCode: args.cordCode } : {}),
           quantity: args.quantity, expectedRevision: args.expectedRevision, ctx: service.newCtx(),
         });
-        return { ...writeHeader(service, args.session), rackId: result.rackId, rackSession: result.rackSessionId,
-          powerSelection: result.selection, selected: result.selected, totalPrice: result.totalPrice, priceType: 'LIST',
-          powerReadiness: result.powerReadiness };
+        const { complete, hasPdu, hasLineCord, warning, availableLineCords } = result.powerReadiness ?? {};
+        return { ...writeHeader(service, args.session), rackSession: result.rackSessionId,
+          selected: result.selected, totalPrice: result.totalPrice,
+          powerReadiness: { complete, hasPdu, hasLineCord, ...(warning !== undefined ? { warning } : {}),
+            ...(complete === false ? { availableLineCords } : {}) } };
       }, 'dcsc_pdu_set failed'),
   );
 

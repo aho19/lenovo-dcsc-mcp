@@ -397,16 +397,14 @@ describe('Discovery helpers', () => {
     } as never);
 
     const handler = handlers.get('dcsc_category')!;
-    const reply = await handler({
-      category: { kind: 'topChoiceCountry' },
-    });
+    const reply = await handler({ kind: 'topChoiceCountry' });
     expect(parse(reply)).toBe(true);
   });
 
   it('dcsc_category detail rejects a missing categoryId', async () => {
     const { handlers } = await setupTestEnvironment();
     const handler = handlers.get('dcsc_category')!;
-    const reply = await handler({ category: { kind: 'detail' } });
+    const reply = await handler({ kind: 'detail' });
     expect(reply.isError).toBe(true);
     expect(reply.content[0]?.text).toContain('categoryId is required');
   });

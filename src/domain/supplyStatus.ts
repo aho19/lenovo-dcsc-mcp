@@ -48,7 +48,7 @@ const SUPPLY_STATUS: Record<string, { level: SupplyLevel; description: string }>
 /** Weeks covered by each position in a shippingStatus array; a sixth entry is the overall status the website shows. */
 const SUPPLY_WEEKS = [[1, 1], [2, 2], [3, 4], [5, 8], [9, 13]] as const;
 /** Codes whose level already says everything their description does. */
-const PLAIN_STATUS_CODES = new Set(['2', '10', '20', '30', '50']);
+const PLAIN_STATUS_CODES = new Set(['2', '10', '20', '30', ...Array.from({ length: 11 }, (_, i) => String(50 + i))]);
 
 /** Decodes shippingStatus as the website does, e.g. `available` or `at-risk (available week 1-2, at-risk week 3-13)`. */
 export function describeSupply(shippingStatus: readonly string[] | undefined): string {

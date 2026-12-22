@@ -6,6 +6,7 @@ import path from 'node:path';
 import { readJsonProjection } from '../../lib/read-json-projection.js';
 import { HPC_MODE, HPC_MODE_LABEL, commercialRows, object, persistedWorkspace, rows, selectedQuantity, text, websiteImport, type Obj } from '../fabric.js';
 import type { ParityCase } from '../harness.js';
+import { collectionLink, optionRows } from '../continuations.js';
 
 const SEED = path.resolve('test/fixtures/parity/xml/storage-managed-controller.xml');
 const STORAGE_NAME = 'Physical Placement Gate';
@@ -44,14 +45,14 @@ export default {
         cloneDependencyColor: server['cloneDependencyColor'] ?? {} };
     };
     const projectedThroughTools = async (workspace: string): Promise<Obj> => {
-      const layout = await call('dcsc_workspace_get', { session: workspace, view: { kind: 'layout' } });
-      const args = object(object(object(layout['pages'])['rawRackArea'])['inspect'])['arguments'] as Obj;
+      const layout = await call('dcsc_workspace_get', { session: workspace, view: 'layout' });
+      const args = collectionLink(layout, 'rawRackArea').arguments;
       assert.equal(typeof args['expectedRevision'], 'number', 'Layout omitted its revision-bound continuation.');
       const result: Obj = {};
       for (const field of ['rawRackArea', 'rawNonRackArea', 'floorItems', 'powerSelections', 'storageNetworks',
         'detachedStorageComponents', 'cloneDependency', 'cloneDependencyColor']) {
         result[field] = await readJsonProjection((tool, toolArgs) => mcp.call(tool, toolArgs),
-          { tool: 'dcsc_workspace_get', arguments: { ...args, view: { ...object(args['view']), path: [field], offset: 0, limit: 50 } } }, field.startsWith('cloneDependency') ? 'object' : 'array');
+          { tool: 'dcsc_workspace_get', arguments: { ...args, path: [field], offset: 0, limit: 50 } }, field.startsWith('cloneDependency') ? 'object' : 'array');
       }
       return result;
     };
@@ -59,7 +60,7 @@ export default {
     const { workspace, rackId, first, second, cleared } = await step('placement-and-assignment', async () => {
       const imported = await call('dcsc_import', { filePath: SEED, solutionMode: HPC_MODE });
       const workspace = String(imported['session']);
-      const layout = await call('dcsc_workspace_get', { session: workspace, view: { kind: 'layout', offset: 0, limit: 20 } });
+      const layout = await call('dcsc_workspace_get', { session: workspace, view: 'layout', offset: 0, limit: 20 });
       const rack = rows(layout['racks'])[0];
       const rackId = text(rack?.['rackId'] ?? rack?.['id']);
       assert(rackId, 'Seed import returned no rack identity.');
@@ -142,9 +143,9 @@ export default {
     const afterEdits = await step('post-placement-edits', async () => {
       const controllerSession = String(rows(second['templates']).find(item => item['configurationId'] === template.controllerId)?.['session'] ?? '');
       assert(controllerSession, 'Placement did not return the managed controller session handle.');
-      const adapter = rows((await call('dcsc_configuration_get', { view: 'options', session: controllerSession, query: 'C4A8', limit: 10 }))['options']).find(option => option['code'] === 'C4A8');
-      assert(adapter?.['sectionId'], 'Current DS3200 controller has no configurable C4A8 section.');
-      assert.equal((await call('dcsc_configure', { session: controllerSession, changes: [{ section: adapter['sectionId'], code: 'C4A8', quantity: PHYSICAL_COPIES }] }))['applied'], true);
+      const adapter = optionRows(await call('dcsc_configuration_get', { view: 'options', session: controllerSession, query: 'C4A8', limit: 10 })).find(option => option['code'] === 'C4A8');
+      assert(adapter?.['section'], 'Current DS3200 controller has no configurable C4A8 section.');
+      assert.equal((await call('dcsc_configure', { session: controllerSession, changes: [{ section: adapter['section'], code: 'C4A8', quantity: PHYSICAL_COPIES }] }))['applied'], true);
       const edited = state(workspace);
       assert.equal(selectedQuantity(object(rows(edited['configurations']).find(item => item['configurationId'] === template.controllerId)?.['raw']), 'NETWORK_ADAPTER', 'C4A8'), PHYSICAL_COPIES);
       const physicalItems = rows(edited['rackArea']).flatMap(rack => rows(rack['rackItems'])).filter(item => template.aliases.includes(String(item['id'])));
@@ -164,9 +165,9 @@ export default {
       await exportXml(workspace, 'storage-physical-group-unplaced');
       const switchSession = String(rows(second['templates']).find(item => item['configurationId'] === template.switchId)?.['session'] ?? '');
       assert(switchSession, 'Placement did not return the managed SAN switch session handle.');
-      const license = rows((await call('dcsc_configuration_get', { view: 'options', session: switchSession, query: 'C1FP', limit: 10 }))['options']).find(option => option['code'] === 'C1FP');
-      assert(license?.['sectionId'], 'Current DB710S has no configurable C1FP port license.');
-      assert.equal((await call('dcsc_configure', { session: switchSession, changes: [{ section: license['sectionId'], code: 'C1FP', quantity: 1 }] }))['applied'], true);
+      const license = optionRows(await call('dcsc_configuration_get', { view: 'options', session: switchSession, query: 'C1FP', limit: 10 })).find(option => option['code'] === 'C1FP');
+      assert(license?.['section'], 'Current DB710S has no configurable C1FP port license.');
+      assert.equal((await call('dcsc_configure', { session: switchSession, changes: [{ section: license['section'], code: 'C1FP', quantity: 1 }] }))['applied'], true);
       const switchEdited = state(workspace);
       assert.equal(selectedQuantity(object(rows(switchEdited['configurations']).find(item => item['configurationId'] === template.switchId)?.['raw']), 'SFP_PORT_LICENSE', 'C1FP'), 1);
       const switchItems = rows(switchEdited['rackArea']).flatMap(rack => rows(rack['rackItems'])).filter(item => template.switchAliases.includes(String(item['id'])));
@@ -179,10 +180,9 @@ export default {
 
     await step('restart-and-unracked-projection', async () => {
       await restart('restart-after-edits');
-      const layout = await call('dcsc_workspace_get', { session: workspace, view: { kind: 'layout', offset: 0, limit: 20 } });
-      const unracked = object(object(object(layout['pages'])['unracked'])['inspect']);
-      assert.equal(unracked['tool'], 'dcsc_workspace_get');
-      const page = await call(String(unracked['tool']), object(unracked['arguments']));
+      const layout = await call('dcsc_workspace_get', { session: workspace, view: 'layout', offset: 0, limit: 20 });
+      const unracked = collectionLink(layout, 'unracked');
+      const page = await call(unracked.tool, unracked.arguments);
       const projected = rows(page['items']).map(item => object(item['value'])).map(item => String(item['configurationId'] ?? item['id']));
       assert(afterEdits.groupedAliases.every(id => projected.includes(id)), 'Template-unplace aliases were not visible through dcsc_workspace_get after restart.');
     });

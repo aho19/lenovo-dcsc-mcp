@@ -29,10 +29,8 @@ export function projectCatalogPage(options: {
     });
   }
   const items = options.items.slice(options.offset, options.offset + Math.min(options.limit, 50));
-  const page = options.base.page as Record<string, unknown> | undefined;
   const result = (): Record<string, unknown> => ({
     ...options.base,
-    page: { ...page, offset: options.offset, limit: options.limit, returned: items.length },
     [options.collection]: items,
     ...(options.offset + items.length < options.items.length ? {
       next: { tool: options.tool, arguments: { ...args, offset: options.offset + items.length, limit: options.limit } },

@@ -47,18 +47,8 @@ describe('bounded auto-connect tool result', () => {
     const reply = await handlers.get('dcsc_auto_connect')!({ session: workspace.id });
     expect(reply.isError).not.toBe(true);
     const result = json(reply);
-    expect(result).toMatchObject({ connectionCount: 1, diagnostics: {
-      requestedNetworkCount: 2, requestedNetworksWithoutConnections: 1, completeness: 'unverified',
-    } });
-    const pages = result['pages'] as Record<string, { inspect: Link }>;
-    const inspection = await handlers.get('dcsc_workspace_get')!(pages['diagnostics']!.inspect.arguments);
-    expect(inspection.isError).not.toBe(true);
-    const networks = json(await handlers.get('dcsc_workspace_get')!({
-      ...pages['diagnostics']!.inspect.arguments,
-      view: { ...(pages['diagnostics']!.inspect.arguments['view'] as object), path: ['cablingDiagnostics', 'networks'] },
-    }));
-    expect(JSON.stringify(networks)).toContain('no_connections');
-    expect(JSON.stringify(networks)).toContain('SAN');
+    expect(result).toMatchObject({ connectionCount: 1,
+      networksWithoutConnections: [{ name: 'SAN', status: 'no_connections' }] });
   });
 
   it('keeps a small nonempty connection and message response complete', async () => {
@@ -75,7 +65,7 @@ describe('bounded auto-connect tool result', () => {
     const result = json(reply);
     expect(result['compacted']).toBeUndefined();
     expect(result).toMatchObject({
-      connectionCount: 1, messageGroupCount: 1, messageCount: 1,
+      connectionCount: 1, messageCount: 1,
       connections: [{ id: 'connection-1', fromPort: 'A - 1', toPort: 'B - 2', cableCode: 'DAC' }],
       messages: [{ rackId: 'rack-1', messages: ['Small server message'] }],
     });
@@ -101,10 +91,6 @@ describe('bounded auto-connect tool result', () => {
     expect(Buffer.byteLength(cablingReply.content[0]!.text)).toBeLessThan(8_000);
     expect(cabling).toMatchObject({
       compacted: true, connectionCount: 90, messageGroupCount: 1, messageCount: 12,
-      pages: {
-        rawConnections: { total: 90 },
-        messages: { total: 1, messageCount: 12 },
-      },
     });
 
     const pages = cabling['pages'] as Record<string, { inspect: Link }>;

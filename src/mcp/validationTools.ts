@@ -89,6 +89,9 @@ export function registerValidationTools(server: McpServer, service: DcscService)
       ? await verifyMandatorySoftware(service, args.session, ctx) : undefined;
     const workspace = service.sessions.resolveHandle(args.session)?.workspace;
     const localDiagnostics = report.localDiagnostics.filter((diagnostic) => diagnostic.severity !== 'info');
+    const counts = Object.fromEntries(Object.entries({ error: report.errorCount, warning: report.warningCount, info: report.infoCount,
+      localError: report.localErrorCount, localWarning: report.localWarningCount, localInfo: report.localInfoCount })
+      .filter(([, count]) => (count ?? 0) > 0));
     const breached = report.headroom.filter((entry) => entry.breached.length > 0)
       .map(({ configuration, breached: names }) => ({ configuration, breached: names }));
     const result = {
@@ -100,8 +103,7 @@ export function registerValidationTools(server: McpServer, service: DcscService)
       ...(report.stale ? { stale: true } : {}),
       ...(report.freshValidationRequired ? { freshValidationRequired: true } : {}),
       covers: report.validatedScope.covers,
-      counts: { error: report.errorCount, warning: report.warningCount, info: report.infoCount,
-        localError: report.localErrorCount, localWarning: report.localWarningCount },
+      ...(Object.keys(counts).length > 0 ? { counts } : {}),
       ...(report.messages.length > 0 ? { messages: report.messages } : {}),
       ...(localDiagnostics.length > 0 ? { localDiagnostics } : {}),
       ...(breached.length > 0 ? { breached } : {}),
