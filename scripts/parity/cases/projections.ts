@@ -78,7 +78,7 @@ export default {
     const link = (name: string) => collectionLink(summary, name);
 
     await step('cabling-diagnostics', async () => {
-      const diagnostics = await mcp.call(link('cablingDiagnostics').tool, link('cablingDiagnostics').arguments);
+      const diagnostics = await mcp.call('dcsc_workspace_get', { session: seeded.workspace, expectedRevision: summary['revision'], path: ['cablingDiagnostics'] });
       const items = array(diagnostics['items']).map(object);
       const networkItem = object(items.find(item => item['key'] === 'networks'));
       const networks = networkItem['next']

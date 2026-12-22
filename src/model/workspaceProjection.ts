@@ -36,8 +36,6 @@ interface Continuation {
 export interface WorkspaceProjectionTotals {
   configurations: number;
   racks: number;
-  rackItems: number;
-  rackErrors: number;
   unracked: number;
   cables: number;
   floorItems: number;
@@ -305,7 +303,7 @@ export function workspaceProjectionTotals(
   source: ReturnType<typeof workspaceDetailSource>,
 ): WorkspaceProjectionTotals {
   const configurations = source['configurations'] as unknown[];
-  const racks = source['racks'] as Array<{ items: unknown[]; errors: unknown[] }>;
+  const racks = source['racks'] as unknown[];
   const unracked = source['unracked'] as unknown[];
   const cables = source['cables'] as unknown[];
   const floorItems = source['floorItems'] as unknown[];
@@ -320,8 +318,6 @@ export function workspaceProjectionTotals(
   return {
     configurations: configurations.length,
     racks: racks.length,
-    rackItems: racks.reduce((sum, rack) => sum + rack.items.length, 0),
-    rackErrors: racks.reduce((sum, rack) => sum + rack.errors.length, 0),
     unracked: unracked.length,
     cables: cables.length,
     floorItems: floorItems.length,

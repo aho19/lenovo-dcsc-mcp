@@ -88,7 +88,7 @@ describe('bounded workspace projections', () => {
     expect(jsonBytes(summary)).toBeLessThanOrEqual(PAGE_BYTE_BUDGET);
     expect(jsonBytes(layout)).toBeLessThanOrEqual(PAGE_BYTE_BUDGET);
     expect(summary['totals']).toEqual({
-      configurations: 120, racks: 70, rackItems: 140, rackErrors: 6,
+      configurations: 120, racks: 70,
       unracked: 50, cables: 240, floorItems: 70, powerSelections: 70, integrityWarnings: 40,
     });
     expect(layout['totals']).toEqual(summary['totals']);
@@ -182,8 +182,7 @@ describe('bounded workspace projections', () => {
       expect(layout).toHaveProperty(`totals.${field}`, 60);
     }
 
-    for (const path of ['configurations', 'racks', 'unracked', 'cables', 'floorItems', 'powerSelections', 'integrityWarnings',
-      'cloneDependency', 'cloneDependencyColor']) {
+    for (const path of Object.keys(layout['totals'] as Record<string, number>)) {
       const expected = source[path] as Record<string, unknown>;
       const keys: string[] = [];
       const values: Record<string, unknown> = {};

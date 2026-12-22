@@ -206,8 +206,8 @@ describe('bounded report navigation', () => {
     }
     expect(codes).toEqual(source.messages.map(message => message.code));
     let text = '';
-    for (let offset = 0; offset < source.explanation.length; offset += 999) {
-      const page = projectJsonPage(source, { ...options, path: ['explanation'], offset, limit: 999 });
+    for (let offset = 0; offset < source.explanation.length; offset += 1000) {
+      const page = projectJsonPage(source, { ...options, path: ['explanation'], offset });
       text += page.text;
       expect(Buffer.byteLength(JSON.stringify(page, null, 2))).toBeLessThan(8000);
     }
@@ -221,7 +221,7 @@ describe('bounded report navigation', () => {
       tool: 'inspect', arguments: { session: 'ws' }, path: ['messages'], offset: 0, limit: 20,
     }) as { items: Array<{ next: { arguments: { path: string[]; limit: number } } }> };
     expect(collection.items[0]!.next.arguments).toMatchObject({
-      path: ['messages', '0'], limit: 1000,
+      path: ['messages', '0'], limit: 20,
     });
     const first = projectJsonPage(source, {
       tool: 'inspect', arguments: { session: 'ws' }, ...collection.items[0]!.next.arguments, offset: 0,

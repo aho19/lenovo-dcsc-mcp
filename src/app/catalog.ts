@@ -32,6 +32,7 @@ import type { Runtime } from './runtime.js';
 const PLACEHOLDER_PRICE = 0.01;
 const LOCALE_LIST_DEFAULT_LIMIT = 20;
 const SID_PAGE_DEFAULT = 10;
+const SID_PAGE_MAX = 25;
 const RAW_PAGE_DEFAULT = 20;
 const SPECIALTY_ROWS_MAX = 50;
 const SERVICE_PORTAL_CHILD_PREVIEW = 12;
@@ -142,7 +143,7 @@ async function searchServices(rt: Runtime, args: SearchVariant<'serviceProducts'
     offset: args.offset ?? 0, limit: args.limit ?? 15, path: args.path,
     expectedCatalogFingerprint: args.expectedCatalogFingerprint,
     items: products.map(({ withdrawn, ...product }) => ({ ...product, ...(withdrawn ? { withdrawn } : {}) })),
-    base: { solutionMode: solution.solutionMode, total: products.length, page: { total: products.length } },
+    base: { solutionMode: solution.solutionMode, total: products.length },
   });
 }
 
@@ -161,7 +162,7 @@ async function searchSoftware(rt: Runtime, args: SearchVariant<'software'>) {
       code: feature.code, description: feature.description, path: feature.path, unitPrice: feature.unitPrice,
     })),
     base: { productCode, mode, solutionMode: solution.solutionMode,
-      ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length, page: { total: features.length } },
+      ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length },
   });
 }
 
@@ -258,7 +259,7 @@ async function preconfiguredCodes(rt: Runtime, args: SearchVariant<'preconfigure
 
 async function searchSids(rt: Runtime, args: SearchVariant<'sids'>) {
   const categoryId = requireArg(args.categoryId, 'categoryId', 'sids');
-  const pageSize = args.limit ?? SID_PAGE_DEFAULT;
+  const pageSize = Math.min(args.limit ?? SID_PAGE_DEFAULT, SID_PAGE_MAX);
   const offset = args.offset ?? 0;
   const pageIndex = Math.floor(offset / pageSize) + 1;
   const skip = offset - (pageIndex - 1) * pageSize;

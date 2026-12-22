@@ -96,6 +96,13 @@ export function projectLayout(layout: LayoutResult, workspace: WorkspaceSession)
     unplacedCount: layout.unplaced.length,
     errors: layout.errors.slice(0, LAYOUT_PREVIEW_ROWS).map(error => preview(error, ['code', 'message'])),
     errorCount: layout.errors.length,
+    ...(layout.unplaced.length > 0
+      ? {
+          warning:
+            `DCSC could not place ${layout.unplaced.length} item(s) in a rack. ` +
+            'They remain outside the rack area — see errors for the rule that blocked them.',
+        }
+      : {}),
     compacted: true,
     inspect: { tool: 'dcsc_workspace_get', arguments: { session: workspace.id, view: 'layout', expectedRevision: workspace.revision } },
     ...(unstable.length > 0
@@ -142,12 +149,11 @@ function projectPduListing(service: DcscService, session: string, result: Awaite
   });
   const bucket = (pred: (s: string) => boolean, limit: number) => {
     const all = catalog.options.filter((o) => pred(o.section.toUpperCase()));
-    return { total: all.length, truncated: all.length > limit, options: all.slice(0, limit).map(project) };
+    return { total: all.length, options: all.slice(0, limit).map(project) };
   };
   return {
     session,
     revision: requireWorkspaceOf(service, session).revision,
-    rackId: result.rackId,
     rackSession: result.rackSessionId,
     pduOptions: bucket((s) => s === 'PDU', 14),
     lineCordOptions: bucket((s) => s === 'LINECORD', 18),
@@ -157,7 +163,6 @@ function projectPduListing(service: DcscService, session: string, result: Awaite
     totalCombinedSlots: catalog.totalCombinedSlots,
     selected: result.selected,
     totalPrice: result.totalPrice,
-    priceType: 'LIST',
     note: 'A PDU needs a LINECORD to reach facility power; jumper cords only connect equipment to the PDU.',
   };
 }

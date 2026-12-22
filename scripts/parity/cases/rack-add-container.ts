@@ -24,7 +24,7 @@ export default {
       const configuration = String(((imported['configurations'] as Json[])[0] as Json)['id']);
       const added = await h.mcp.call('dcsc_rack_add', { session: imported['session'], rackCode: RACK_CODE, configuration });
       h.compare('layout-has-no-unplaced-item', { rackCount: 1, unplacedCount: 0 },
-        { rackCount: added['rackCount'], unplacedCount: added['unplacedCount'] });
+        { rackCount: (added['racks'] as unknown[]).length, unplacedCount: ((added['unplaced'] ?? []) as unknown[]).length });
       const exported = await h.mcp.call('dcsc_export', { kind: 'reports', session: imported['session'], fileName: 'mcp-container', fileTypes: ['XML'] });
       h.compare('rack-contents-and-loose-items', website, workspaceContents(await readFile(String(exported['xml']), 'utf8')));
     });

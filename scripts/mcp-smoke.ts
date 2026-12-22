@@ -118,12 +118,7 @@ async function main(): Promise<void> {
 
   // 7. BOM
   const bom = await call('dcsc_configuration_get', { session, view: 'selections' });
-  const b = bom.json as {
-    totalPrice: number;
-    selections: Array<{ tab: string; items: unknown[] }>;
-  };
-  console.log(`   total=${b.totalPrice}`);
-  for (const sel of b.selections) console.log(`   ${sel.tab}: ${sel.items.length} parts`);
+  console.log(`   total=${(bom.json as { totalPrice: number }).totalPrice} parts=${optionsOf(bom).length}`);
 
   // 8. health
   const health = await call('dcsc_session_list', { view: 'health' });

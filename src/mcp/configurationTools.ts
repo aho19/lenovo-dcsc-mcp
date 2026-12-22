@@ -85,7 +85,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           case 'selections':
           case 'options': {
             const filter = args.view === 'selections' ? 'selected' : args.filter;
-            if (args.tab && !args.query && !args.section && args.offset === 0 && filter === 'all') {
+            if (args.tab && !args.query && !args.section && args.offset === 0 && filter === 'all' && !args.supply) {
               return projectTab({
                 revision: workspace.revision, index: session.index, tab: args.tab, currency: session.locale.currency,
               });
@@ -126,7 +126,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
             const specs = await fetchSpecs(args.codes);
             const found = args.codes.map((code) => {
               const detail = projectFeatureDetail(session.index, session.raw, code);
-              return detail || specs.has(code) ? { ...specs.get(code), ...detail } : { code, notFound: true };
+              return detail || specs.has(code) ? { ...(args.supply ? { supply: 'unknown' } : {}), ...specs.get(code), ...detail } : { code, notFound: true };
             });
             const project = (count: number) => ({
               ...header,

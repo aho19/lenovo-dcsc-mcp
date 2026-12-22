@@ -170,8 +170,8 @@ saves them with the returned workspace revision. `loadFactor` is the slider
 percentage; reported utilization is calculated. Export warns for nondefault load
 factors.
 
-**Cabling.** Auto-connect counts are not a completeness verdict: follow
-`pages.diagnostics` or `dcsc_workspace_get` with `path: ["cablingDiagnostics"]`.
+**Cabling.** Auto-connect counts are not a completeness verdict: check
+`networksWithoutConnections`, or `dcsc_workspace_get` with `path: ["cablingDiagnostics"]`.
 Edit existing native rows with `dcsc_cabling_get` then `dcsc_cabling_set`;
 `refreshConnectionId` plus `expectedRevision` refreshes the choices of one row
 without changing the design. For manual creation, choose free ports, call
@@ -500,8 +500,7 @@ serialization evidence; current catalog prices require contemporaneous compariso
 
 - **List prices only, and not a quote.** Anonymous responses carry list price
   for one country and currency. Partner and bid pricing sit behind
-  `/lbp/*`, which requires a Lenovo ID. Configuration summaries include currency,
-  country, `pricedAt` and a disclaimer. Missing or unavailable prices remain null;
+  `/lbp/*`, which requires a Lenovo ID. Missing or unavailable prices remain null;
   known subtotals are reported separately from complete totals.
 - **Lenovo's terms apply.** There is no `robots.txt` (it 404s), but that is not
   permission. Closed CORS and a WAF are signals this traffic is not intended.

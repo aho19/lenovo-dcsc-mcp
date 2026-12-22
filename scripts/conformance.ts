@@ -870,7 +870,7 @@ async function main(): Promise<void> {
       const lfoBom = await track('dcsc_configuration_get', { session: lfoSession, view: 'selections' });
       check(
         'LFO configuration has selections',
-        ((lfoBom.json as { selections?: unknown[] }).selections?.length ?? 0) > 0,
+        optionRows(lfoBom.json as Record<string, unknown>).length > 0,
         'no selections',
       );
       // LFO has its own endpoint family for mutation AND export; routing an
@@ -1434,10 +1434,10 @@ async function main(): Promise<void> {
     if (storageTarget.session && storageTarget.workspace) {
       const hbaOptions = await track('dcsc_configuration_get', { session: storageTarget.session, view: 'options', query: 'ATZV' });
       const hba = optionRows(hbaOptions.json as Record<string, unknown>).find(option => option['code'] === 'ATZV');
-      check('storage HBA has a directly usable discovery target', !!hba?.sectionId, JSON.stringify(hbaOptions.json).slice(0, 160));
+      check('storage HBA has a directly usable discovery target', !!hba?.['section'], JSON.stringify(hbaOptions.json).slice(0, 160));
       if (hba) {
         const selected = await track('dcsc_configure', { session: storageTarget.session,
-          changes: [{ section: hba.sectionId, code: hba.code, quantity: 1 }] });
+          changes: [{ section: hba['section'], code: hba['code'], quantity: 1 }] });
         check('storage HBA edit succeeds', !selected.isError, JSON.stringify(selected.json).slice(0, 160));
       }
       const storageRack = await track('dcsc_rack_add', { session: storageTarget.workspace, rackCode: '7D6DCTO1WW' });

@@ -1,19 +1,11 @@
 import type { DcscHttpClient, RequestCtx } from '../http/request.js';
 import { describeSupply } from './supplyStatus.js';
 
-export interface FeaturePriceDetail {
-  priceTypeId: number;
-  price: number;
-  priceNotAvailable?: boolean | undefined;
-}
-
 export interface UpstreamFeatureDetail {
   code: string;
-  displayCode?: string | undefined;
   category?: string | undefined;
   description: string;
   unitPrice?: number | undefined;
-  prices?: FeaturePriceDetail[] | undefined;
   priceNotAvailable?: boolean | undefined;
   priceNotCredible?: boolean | undefined;
   noCharge?: boolean | undefined;
@@ -22,7 +14,6 @@ export interface UpstreamFeatureDetail {
   announceDate?: string | undefined;
   withdrawnDate?: string | undefined;
   shippingStatus?: string[] | undefined;
-  shipDate?: string | undefined;
   optionCode?: string | undefined;
   productNumber?: string | undefined;
   recommendedFeature?: boolean | undefined;
