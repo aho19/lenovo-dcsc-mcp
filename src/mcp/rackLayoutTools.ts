@@ -266,20 +266,22 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       title: 'Edit rack contents',
       description:
-        'Places, moves, unplaces, detaches or removes items, arranges rack contents, locks or unlocks an item or empty U, clones a configuration, copies a racked item, adds catalog hardware to a rack, or changes a rack model. Layout actions return the validated layout.',
+        'Rack layout edits: place, move, unplace, detach, remove, arrange, lock, unlock, clone, copy, addHardware, changeModel. Returns the validated layout.',
       inputSchema: {
         session: z.string().describe('Workspace handle, or a configuration handle in it.'),
         action: z.enum(['place', 'move', 'unplace', 'detach', 'remove', 'arrange', 'lock', 'unlock', 'clone', 'copy', 'addHardware', 'changeModel']),
-        configuration: z.string().optional().describe('Configuration or physical item to act on.'),
-        rackId: z.string().optional().describe('place, move: destination rack. lock: rack of an empty U. addHardware, changeModel: the rack.'),
-        productCode: z.string().optional().describe('addHardware: CTO product code from dcsc_search.'),
+        configuration: z.string().optional().describe('Item to act on.'),
+        placements: z.array(z.object({ configuration: z.string(), rackId: z.string(), uPosition: z.number().int().min(1).optional() })).optional()
+          .describe('place, move: a batch in one layout round trip.'),
+        rackId: z.string().optional().describe('Target rack (place, move, lock an empty U, addHardware, changeModel).'),
+        productCode: z.string().optional().describe('addHardware: CTO code.'),
         rackCode: z.string().optional().describe('changeModel: new rack product code.'),
-        uPosition: z.number().int().min(1).max(60).optional().describe('place, move: starting U (omit to let DCSC choose). lock: the empty U.'),
-        chassisId: z.string().optional().describe('place: placed chassis to copy a non-rack node into.'),
+        uPosition: z.number().int().min(1).max(60).optional().describe('place, move: start U, omit to let DCSC choose. lock: empty U.'),
+        chassisId: z.string().optional().describe('place: chassis to copy a loose node into.'),
         itemId: z.string().optional().describe('lock, unlock: physical item id.'),
-        contents: z.enum(['unplace', 'delete']).optional().default('unplace').describe('remove: what happens to products inside a removed rack or chassis.'),
+        contents: z.enum(['unplace', 'delete']).optional().default('unplace').describe('remove: fate of contents.'),
         count: z.number().int().min(1).max(32).optional().default(1).describe('clone: additional copies.'),
-        placement: z.enum(['none', 'same-rack']).optional().describe('clone: same-rack performs the website Clone Multiple.'),
+        placement: z.enum(['none', 'same-rack']).optional().describe('clone: same-rack = Clone Multiple.'),
         labelPrefix: z.string().optional().describe('clone: name prefix for the copies.'),
         expectedRevision: workspaceRevision,
       },
@@ -293,6 +295,21 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
       };
       const layoutResult = (layout: LayoutResult, extra: Record<string, unknown> = {}) => ({
         ...writeHeader(service, args.session), ...projectLayout(layout, service.sessions.getWorkspace(workspace.id)!), ...extra });
+      if ((args.action === 'place' || args.action === 'move') && args.placements) {
+        if (args.configuration !== undefined || args.rackId !== undefined || args.uPosition !== undefined || args.chassisId !== undefined) {
+          throw new Error('Pass either placements or configuration/rackId/uPosition, not both. Chassis node copies take one node per call.');
+        }
+        const layout = await service.placeManyInRack(workspace.id, {
+          placements: args.placements.map(entry => ({ rackId: entry.rackId, sessionId: entry.configuration,
+            ...(entry.uPosition !== undefined ? { position: entry.uPosition } : {}) })),
+          expectedRevision: args.expectedRevision, ctx });
+        const multiples = args.placements.filter(entry => (service.sessions.get(entry.configuration)?.raw.quantity ?? 1) > 1)
+          .map(entry => entry.configuration);
+        return layoutResult(layout, { placed: args.placements.length, ...(args.action === 'place' && multiples.length ? { quantityWarning:
+          `${multiples.join(', ')} have quantity above 1, but placement added ONE item each to the rack. ` +
+          'Use action clone with a count and place each copy to model the real cabinet.' } : {}) });
+      }
+      if (args.placements) throw new Error('placements applies to actions place and move only.');
       switch (args.action) {
         case 'place': {
           const configuration = need(args.configuration, 'configuration');
