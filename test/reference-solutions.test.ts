@@ -98,3 +98,11 @@ it('keeps large catalog descriptions lossless and rejects changed continuation c
   expect(stale.isError).toBe(true);
   expect(stale.content[0]!.text).toContain('context changed');
 });
+
+it('sends the limit DCSC requires for the popular list', async () => {
+  const service = setup();
+  const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: [{ crnId: 'SID1' }] } as never);
+  const reply = await handlers(service).get('dcsc_reference_solutions')!({ view: 'popular', catalog: 'deployment-ready', offset: 0, limit: 15 });
+  expect(JSON.parse(reply.content[0]!.text)).toMatchObject({ total: 1 });
+  expect(send.mock.calls[0]![0].query).toEqual({ limit: 50 });
+});

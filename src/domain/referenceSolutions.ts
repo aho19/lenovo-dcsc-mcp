@@ -17,6 +17,8 @@ export interface ReferenceQuery {
   crnId?: string | undefined;
 }
 
+const POPULAR_LIMIT = 50;
+
 export function referenceId(value: string | undefined, label: string): string {
   if (!value || !/^[A-Za-z0-9_-]{1,160}$/.test(value)) throw new Error(`Use an exact ${label} returned by the reference-solution catalog.`);
   return value;
@@ -37,6 +39,7 @@ export function referencePath(query: ReferenceQuery): string {
 
 export async function fetchReferenceSolutions(http: DcscHttpClient, ctx: RequestCtx, query: ReferenceQuery): Promise<unknown> {
   const response = await http.send({ endpoint: `reference_${query.view}`, method: 'GET', path: referencePath(query),
+    ...(query.view === 'popular' ? { query: { limit: POPULAR_LIMIT } } : {}),
     responseKind: 'json', timeoutClass: query.view === 'validation' ? 'heavy' : 'fast', ctx });
   return response.raw;
 }

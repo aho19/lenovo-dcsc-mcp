@@ -35,6 +35,25 @@ const tree: CategoryNode[] = [
 
 const catalog: Catalog = { tree, entries: flatten(tree), fetchedAt: 1 };
 
+describe('model names', () => {
+  const products = ['ThinkSystem SR650 V4', 'ThinkSystem SR650 V3', 'ThinkSystem ST250 V3', 'ThinkSystem SR680a V3'];
+  const models: Catalog = { tree: [], fetchedAt: 1, entries: flatten([{ id: 'rack', name: 'Servers', children: [],
+    products: products.map((description, i) => ({ code: `7D0${i}`, description, type: 'CTO' as const })) }]) };
+  const search = (query: string) => {
+    const { items, matchedAllTerms } = searchCatalogPage(models, { query });
+    return { found: items.map((item) => item.description), matchedAllTerms };
+  };
+
+  it.each(['SR650V4', 'sr650v4', 'SR650 V4'])('finds the model written as %s', (query) => {
+    expect(search(query)).toEqual({ found: ['ThinkSystem SR650 V4'], matchedAllTerms: true });
+  });
+
+  it('never offers another model, and says when only some terms match', () => {
+    expect(search('SR950 V3')).toEqual({ found: [], matchedAllTerms: false });
+    expect(search('SR650 storage')).toEqual({ found: ['ThinkSystem SR650 V4', 'ThinkSystem SR650 V3'], matchedAllTerms: false });
+  });
+});
+
 describe('catalog pagination', () => {
   it('reports the true search total and enumerates pages without gaps', () => {
     const first = searchCatalogPage(catalog, { query: 'rack server', limit: 2 });
