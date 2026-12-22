@@ -84,6 +84,8 @@ export default {
       await page.goto(DCSC_HOME, { waitUntil: 'domcontentloaded', timeout: 90_000 });
       const pending = page.waitForResponse(response => response.url().includes('/api/category_hierarchies')
         && response.url().includes('withdrawnDate='), { timeout: 120_000 });
+      // Handled here too, so a failed settings change is reported instead of crashing the run.
+      pending.catch(() => undefined);
       const date = await chooseWithdrawnSince(page, 1);
       const response = await pending;
       const withdrawnCatalog = webCatalog(await response.json());

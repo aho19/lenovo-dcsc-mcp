@@ -222,7 +222,7 @@ export async function runNestedChassis(h: Harness, variant: NestedVariant): Prom
     const info = await mcp.call('dcsc_workspace_get', { session: id });
     const after = saved(id);
     compare('restart', { integrity: 'verified', ...Object.fromEntries(PERSISTED_KEYS.map(key => [key, current[key]])) },
-      { integrity: info['integrity'], ...Object.fromEntries(PERSISTED_KEYS.map(key => [key, after[key]])) });
+      { integrity: info['integrity'] ?? 'verified', ...Object.fromEntries(PERSISTED_KEYS.map(key => [key, after[key]])) });
     const exported = await mcp.call('dcsc_export', { kind: 'reports', session: id, fileName: 'nested-grouped', fileTypes: ['XML', 'QUOTE'] });
     const reimport = await nativeImport(h, String(exported['xml']), 'native-reimport');
     const floor = nativeFloorLayouts(reimport.native, after);

@@ -48,8 +48,8 @@ export function createWeb(outDir: string) {
     const context = await browser.newContext({
       viewport: { width: 1920, height: 1080 }, serviceWorkers: 'block', acceptDownloads: true,
     });
-    // What the site stores for "Don't change": its change-country prompt otherwise closes open menus outside the US.
-    await context.addInitScript(() => { if (location.hostname === 'dcsc.lenovo.com') localStorage.setItem('lock-country', 'true'); });
+    // Outside the US the site detects the visitor's country and prompts to change to it, which closes open menus.
+    await context.route('**/api/current_country*', route => route.fulfill({ contentType: 'text/plain', body: 'US' }));
     contexts.push(context);
     return context.newPage();
   };
