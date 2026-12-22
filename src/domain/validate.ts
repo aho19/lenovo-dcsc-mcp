@@ -337,6 +337,9 @@ function walkDiagnostics(
   }
 }
 
+/** DCSC attaches this to every server the storage wizard does not cover, configured or not. */
+const STORAGE_WIZARD_NOT_APPLICABLE = 'storage.wizard.rule.can.not.execute';
+
 function toLocalMessage(
   value: unknown,
   fallback: LocalMessage['severity'],
@@ -352,7 +355,9 @@ function toLocalMessage(
   const obj = value as Obj;
   const type = String(obj['severity'] ?? obj['type'] ?? obj['errorType'] ?? '').toLowerCase();
   const severity: LocalMessage['severity'] =
-    type === 'error' || type === 'err' || type.includes('error')
+    obj['messageKey'] === STORAGE_WIZARD_NOT_APPLICABLE
+      ? 'info'
+      : type === 'error' || type === 'err' || type.includes('error')
       ? 'error'
       : type === 'warn' || type === 'warning' || type.includes('warn')
         ? 'warning'

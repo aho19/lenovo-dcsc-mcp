@@ -1,5 +1,5 @@
 import { reconcileImportedSoftwareCatalog, SERVICE_METADATA_REFRESH_WARNING } from '../domain/importStandalone.js';
-import { fetchSupplyStatus } from '../domain/supplyStatus.js';
+import { fetchSupplyStatus, summarizeSupply, type SupplySummary } from '../domain/supplyStatus.js';
 import { renderRackImage } from '../domain/rackImage.js';
 import {
   buildExportData,
@@ -79,7 +79,7 @@ export interface PartLookupArgs {
   expectedCatalogFingerprint?: string | undefined;
 }
 
-export interface SupplyStatusProjection {
+export interface SupplyStatusProjection extends Partial<SupplySummary> {
   code: string;
   type: string;
   country: string;
@@ -217,6 +217,7 @@ export async function partSupplyStatus(
       code: supply.code,
       type: supply.type,
       country: supply.country,
+      ...summarizeSupply(supply.shippingStatus),
       shippingStatus: supply.shippingStatus,
     };
   } catch {

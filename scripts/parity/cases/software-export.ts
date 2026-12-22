@@ -60,7 +60,7 @@ export default {
       const launched = await mcp.call('dcsc_launch', { productCode: PRODUCT, mode: 'cto', solutionMode: 'General Purpose' });
       const session = String(launched['session']);
       const sectionId = async (sectionName: string, code: string) => {
-        const options = await mcp.call('dcsc_configuration_get', { session, view: 'options', query: code, limit: 100 });
+        const options = await mcp.call('dcsc_configuration_get', { session, view: 'options', query: code, section: sectionName, limit: 100 });
         const option = rowsOf(options['options']).find(row => row['code'] === code && row['sectionName'] === sectionName);
         assert(option, `Section ${sectionName} offers no ${code}.`);
         return String(option['sectionId']);

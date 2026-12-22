@@ -168,6 +168,8 @@ describe('Feature Details & Smart Recommendations (R4)', () => {
       expect(summary1.lifecycle.withdrawnDate).toBe('2999-12-31');
       expect(summary1.lifecycle.isWithdrawn).toBe(false);
       expect(summary1.supply.shippingStatus).toEqual(['51', '51', '51', '51', '51', '51']);
+      expect(summary1.supply.level).toBe('constrained');
+      expect(summary1.supply.periods).toBeUndefined();
       expect(summary1.supply.shipDate).toBe('2024-01-15');
       expect(summary1.commercial.topChoice).toBe(true);
       expect(summary1.commercial.recommendedFeature).toBe(true);
@@ -180,6 +182,15 @@ describe('Feature Details & Smart Recommendations (R4)', () => {
       expect(summary2.lifecycle.withdrawnDate).toBe('2021-05-01');
       expect(summary2.lifecycle.isWithdrawn).toBe(true);
       expect(summary2.commercial.topChoice).toBe(false);
+      expect(summary2.supply.level).toBeUndefined();
+    });
+
+    it('reports the four-week status as overall and names the periods that differ', () => {
+      const { supply } = summarizeFeatureSpec({ code: 'C46P', description: 'Backplane',
+        shippingStatus: ['10', '10', '30', '30', '99', '30'] });
+      expect(supply).toMatchObject({ level: 'at-risk', description: 'Supply availability risk', periods: {
+        'week 1': 'available', 'week 2': 'available', 'weeks 3-4': 'at-risk', 'weeks 5-8': 'at-risk',
+        'weeks 9-13': 'unknown', 'next 4 weeks': 'at-risk' } });
     });
   });
 

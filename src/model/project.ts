@@ -1,6 +1,7 @@
-import type { ConfigIndex, SectionRef } from './index.js';
+import type { ConfigIndex, ListedFeature, SectionRef } from './index.js';
 import type { IndexedFeature, RawConfiguration, RawResourceTracker } from './types.js';
 import { availablePrice, configurationListPrice } from '../domain/pricing.js';
+import { isObject } from '../util/coerce.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 
@@ -108,6 +109,17 @@ export function projectConfigurationErrors(index: ConfigIndex): ConfigurationErr
   return index.sections
     .filter((ref) => (ref.section.errors ?? []).length > 0)
     .map((ref) => ({ tab: ref.tab, subTab: ref.subTab, section: ref.title, errors: ref.section.errors! }));
+}
+
+export interface RuleErrorSummary { section: string; message: string }
+
+/** One readable line per rule error; DCSC messages carry ##markers##, internal tags and HTML. */
+export function summarizeRuleErrors(errors: ConfigurationError[]): RuleErrorSummary[] {
+  return errors.flatMap(({ section, errors: entries }) => entries.map((entry) => {
+    const message = isObject(entry) ? entry['message'] : entry;
+    const text = String(message ?? 'DCSC rule error').replace(/\((?:REMOVETAG|T):[^)]*\)|\[T:\]|##/g, '');
+    return { section, message: shortDesc(text, 240) };
+  }));
 }
 
 export interface SessionSummary {
@@ -284,6 +296,8 @@ export interface OptionLine {
   unit: number;
   sel?: number;
   max?: number;
+  /** Further section ids that offer this part on the same terms. */
+  otherSections?: string[];
 }
 
 export interface OptionsView {
@@ -297,6 +311,7 @@ export interface OptionsView {
   filter?: 'all' | 'selected' | 'selectable' | undefined;
   priceBasis: string;
   page: { offset: number; limit: number; total: number };
+  hint?: string;
   options: OptionLine[];
   truncated?: { shown: number; total: number };
   next?: { tool: string; arguments: Record<string, unknown> };
@@ -313,7 +328,7 @@ export function projectOptions(opts: {
   sessionId: string;
   revision: number;
   currency: string;
-  items: IndexedFeature[];
+  items: ListedFeature[];
   total: number;
   offset: number;
   limit: number;
@@ -322,6 +337,7 @@ export function projectOptions(opts: {
   query?: string | undefined;
   tab?: string | undefined;
   filter?: 'all' | 'selected' | 'selectable' | undefined;
+  hint?: string | undefined;
   maxBytes?: number | undefined;
 }): OptionsView {
   const { items, index } = opts;
@@ -345,6 +361,7 @@ export function projectOptions(opts: {
     unit: round(f.unitPrice),
     ...(f.selectedQty > 0 ? { sel: f.selectedQty } : {}),
     ...(f.max > 1 ? { max: f.max } : {}),
+    ...(f.otherSections ? { otherSections: f.otherSections } : {}),
   }));
 
   const view: OptionsView = {
@@ -360,6 +377,7 @@ export function projectOptions(opts: {
     ...(opts.filter !== undefined ? { filter: opts.filter } : {}),
     priceBasis,
     page: { offset: opts.offset, limit: opts.limit, total: opts.total },
+    ...(opts.hint !== undefined ? { hint: opts.hint } : {}),
     options: lines,
   };
 

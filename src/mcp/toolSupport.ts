@@ -59,6 +59,8 @@ export const VERIFIED_CAPABILITIES_DOC = [
   'Also: `dcsc_workspace_get` (layout, baskets, history), `dcsc_basket_browse`/`dcsc_basket_set` (standalone software, hardware, services), `dcsc_compare` (scenarios, scale-out, part diff), `dcsc_undo`, `dcsc_session_list`, `dcsc_session_close`, `dcsc_reconcile_workspace` and `dcsc_recovery_export` for damaged or legacy workspaces.',
   '',
   '## Constraints',
+  '- Parts differ by solution mode: if one is missing, launch the product in another mode from its `availableIn`.',
+  '- Part availability: `dcsc_configuration_get` view `features` with `upstream`; `supply.level` is the overall status, `supply.periods` the weekly one.',
   '- Manual cable creation is verified for management, 10 GbE copper storage and 100 GbE copper networks, including 4-way `breakout-4` DAC branches. Use rows and cable choices from `dcsc_cabling_get`.',
   '- Native DCSC CFXML import resets `breakout-4` to point-to-point and can reset custom power load factors. `dcsc_import` restores the breakout shape and cable quantities; reapply load factors with `dcsc_power_set` after an import.',
   '- `dcsc_rack_edit` action `detach` matches the website Delete Node action, but native DCSC import drops detached nodes. Use `unplace` to keep them through a round trip.',

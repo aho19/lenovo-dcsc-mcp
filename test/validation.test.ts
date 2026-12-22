@@ -99,12 +99,21 @@ describe('local validation diagnostics', () => {
           sourcePath: '$.tabs[0].subTabs[0].sections[0].errors[0]',
         }),
         expect.objectContaining({
-          severity: 'error',
+          severity: 'info',
           message: 'Storage wizard rule execute condition invalid.',
           sourcePath: '$.storageWizard.errors[0]',
         }),
       ]),
     );
+  });
+
+  it('accepts a valid verdict for a server the storage wizard does not cover, but not for other wizard errors', () => {
+    const verdict = (messageKey: string) => summariseValidation(parseLmcValidationResult(start(), ['finish']),
+      collectLocalDiagnostics([{ configurationId: 'cfg1', raw: { storageWizard: {
+        errors: [{ errorType: 'STORAGE_WIZARD', messageKey, message: 'wizard message' }] } } }]));
+
+    expect(verdict('storage.wizard.rule.can.not.execute').isValid).toBe(true);
+    expect(verdict('storage.wizard.other').isValid).toBe(false);
   });
 
   it('keeps local diagnostics separate and never validates without a terminal result', () => {
