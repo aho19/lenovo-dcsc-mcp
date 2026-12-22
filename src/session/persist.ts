@@ -251,7 +251,16 @@ export function loadSessions(store: SessionStore, config: Config): number {
   retireLegacySessionFile(config);
   const retained = evictBeyondCapacity(store, config, readWorkspaceIndex(config));
   recordAvailableRecoveryArchives(store, config);
-  store.registerUnloaded(retained, (id) => hydrateWorkspace(store, config, id));
+  const docStats = (id: string) => statSync(docFile(workspaceDirectory(config, id)), { throwIfNoEntry: false });
+  store.registerUnloaded(retained, {
+    scan: () => readWorkspaceIndex(config),
+    hydrate: (id) => hydrateWorkspace(store, config, id),
+    version: (id) => {
+      const stats = docStats(id);
+      return stats && `${stats.ino}:${stats.mtimeMs}`;
+    },
+    savedAt: (id) => docStats(id)?.mtimeMs,
+  });
   return retained.length;
 }
 
