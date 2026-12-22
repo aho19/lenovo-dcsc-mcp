@@ -134,7 +134,7 @@ A single pair of 63A PDUs would have been 34.8 kW per feed derated — under the
 
 ## Scaling
 
-`dcsc_scale_out` measures rack capacity against DCSC rather than dividing 42 by
+`dcsc_compare` (scale-out) measures rack capacity against DCSC rather than dividing 42 by
 8. For this node in this cabinet: **4 nodes per rack**. Multiply the pod:
 
 | Pod count | GPUs | Racks | Expected kW | LIST |
@@ -154,19 +154,15 @@ liquid-cooled SR780a V3 (`7DJ5CTO1WW`) is the swap.
 ```
 dcsc_launch("7DM9CTO1WW")
 dcsc_configure(node, [C51C×8, BQBN×2, C4HM×8, BS7A, BS7M, BS7F, BXMH×2])
-dcsc_set_node_role(node, "Compute")
-dcsc_add_rack(ws, "7D6DCTO1WW")
-dcsc_configure_pdu(ws, rackId, "C0CS", 4)
-dcsc_launch("0724HEC", workspace: ws)   → dcsc_configure([BQJX×16])
-dcsc_launch("7D5FCTOFWW", workspace: ws) → dcsc_configure([AVG0×12])
-dcsc_place_in_rack(ws, rackId, each)
-dcsc_set_topology(each, "IB_NDR")
-dcsc_power(ws) · dcsc_validate(ws)
+dcsc_network_set(node, nodeRole "Compute")
+dcsc_launch("0724HEC", session: ws)    → dcsc_configure([BQJX×16])
+dcsc_launch("7D5FCTOFWW", session: ws) → dcsc_configure([AVG0×12])
+dcsc_network_set(node, topology "IB_NDR")
+dcsc_rack_edit(ws, clone node, count 3)
+dcsc_rack_add(ws, "7D6DCTO1WW", contents: each node and switch)
+dcsc_pdu_set(ws, rackId, "C0CS", 4)    → then a line cord
+dcsc_power_get(ws) · dcsc_validate(ws)
 ```
-
-Nodes 2-4 are separate `dcsc_launch` calls into the same workspace.
-`dcsc_set_quantity(4)` prices four nodes correctly but places only one item —
-physical placement is per configuration.
 
 ## Validation status
 
@@ -189,6 +185,9 @@ Three claims above were wrong or incomplete and have been fixed in the server:
   being priced in silence.
 
 ## Known gaps hit while building this
+
+A record of the original build on 2026-08-08. Tool names in this section and the
+one above are the ones used then; the server has changed since.
 
 Two things did not work, both pre-existing server-side gaps rather than
 configuration errors:

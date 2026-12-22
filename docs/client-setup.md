@@ -4,8 +4,9 @@ This repository provides a local MCP server over stdio. Each client starts its
 own Node.js process; there is no HTTP listener and no Lenovo or OpenAI API key to
 configure. The process needs outbound HTTPS access to `dcsc.lenovo.com`.
 
-The examples below use the private repository
-`aho19/lenovo-dcsc-mcp`. Ask the repository owner for access before cloning.
+In Claude Code, install the plugin as the [README](../README.md#install-as-a-claude-code-plugin)
+describes; it needs no clone or build. The steps below are for other clients and
+for running from source.
 
 ## Install and verify
 
@@ -23,7 +24,7 @@ npm run smoke:stdio
 ```
 
 `smoke:stdio` starts the compiled server, performs an MCP handshake, lists its
-tools, calls `dcsc_health`, and exits. It does not need a Lenovo login. Run it
+tools, calls `dcsc_session_list`, and exits. It does not need a Lenovo login. Run it
 again after pulling updates:
 
 ```bash
@@ -44,39 +45,34 @@ on Windows. Use the full path because desktop applications often inherit a
 smaller `PATH` than an interactive shell. The second path must point to the
 compiled file, so rebuild after changing or updating the source.
 
-## Keep each client state separate
+## Saved sessions and exports
 
-Sessions persist by default. Do not run two server processes against the same
-session file: they do not coordinate writes across processes. Give Claude Code,
-Claude Desktop, Codex, and any other client their own absolute locations:
+Sessions persist by default, and every client on the machine shares them: a
+workspace built in one client can be opened in another. Linux/macOS session state
+is stored under the XDG state directory (normally `~/.local/state/lenovo-dcsc`)
+and exports under the XDG data directory (normally
+`~/.local/share/lenovo-dcsc/artifacts`).
+
+Several clients can run at once. Each writes only the workspaces it changes, so
+avoid editing the same workspace in two clients at the same time: the last save
+wins.
+
+To keep a client's work apart, give it its own absolute locations:
 
 ```text
-DCSC_SESSION_FILE=/absolute/path/to/state/claude-code-sessions.json
-DCSC_ARTIFACT_DIR=/absolute/path/to/state/claude-code-artifacts
+DCSC_SESSION_FILE=/absolute/path/to/state/codex/sessions.json
+DCSC_ARTIFACT_DIR=/absolute/path/to/state/codex/artifacts
 ```
 
-The sample configurations under `examples/client-configs/` already show this
-pattern. Replace every `/absolute/path/to/...` value and create the parent state
-directory before use. Session files may contain complete configurations and
-exports may contain commercial design details, so store them in an appropriate
-private location.
+Session files may contain complete configurations and exports may contain
+commercial design details, so store them in an appropriate private location.
 
-Without overrides, Linux/macOS session state is stored under the XDG state
-directory (normally `~/.local/state/lenovo-dcsc/sessions.json`) and exports under
-the XDG data directory (normally `~/.local/share/lenovo-dcsc/artifacts`). These
-shared defaults are convenient for one client process only.
-
-## Claude Code
+## Claude Code from source
 
 From the cloned repository, register a user-scoped server with absolute paths:
 
 ```bash
-mkdir -p "$HOME/.local/state/lenovo-dcsc/claude-code" \
-  "$HOME/.local/share/lenovo-dcsc/claude-code"
-
 claude mcp add --scope user --transport stdio lenovo-dcsc \
-  --env DCSC_SESSION_FILE="$HOME/.local/state/lenovo-dcsc/claude-code/sessions.json" \
-  --env DCSC_ARTIFACT_DIR="$HOME/.local/share/lenovo-dcsc/claude-code" \
   -- "$(command -v node)" "$PWD/dist/mcp/server.js"
 
 claude mcp get lenovo-dcsc
@@ -99,8 +95,8 @@ reported by the installed `claude mcp add --help` and the
 This repository is distributed as source rather than an `.mcpb` desktop
 extension. Build it first, then merge the `lenovo-dcsc` entry from
 `examples/client-configs/claude-desktop.json` into the `mcpServers` object in
-Claude Desktop's developer configuration. Replace the Node, repository, state,
-and artifact paths with absolute paths.
+Claude Desktop's developer configuration. Replace the Node and repository
+paths with absolute paths.
 
 On macOS the configuration file is normally:
 
@@ -128,12 +124,7 @@ and the MCP project's
 From the cloned repository, add the local stdio server:
 
 ```bash
-mkdir -p "$HOME/.local/state/lenovo-dcsc/codex" \
-  "$HOME/.local/share/lenovo-dcsc/codex"
-
 codex mcp add lenovo-dcsc \
-  --env DCSC_SESSION_FILE="$HOME/.local/state/lenovo-dcsc/codex/sessions.json" \
-  --env DCSC_ARTIFACT_DIR="$HOME/.local/share/lenovo-dcsc/codex" \
   -- "$(command -v node)" "$PWD/dist/mcp/server.js"
 
 codex mcp get lenovo-dcsc
@@ -163,7 +154,7 @@ The most useful overrides are:
 
 | Variable | Purpose |
 |---|---|
-| `DCSC_SESSION_FILE` | Absolute per-process session snapshot path. |
+| `DCSC_SESSION_FILE` | Absolute path whose folder holds the saved sessions. |
 | `DCSC_ARTIFACT_DIR` | Absolute directory for exported XML/workbook artifacts. |
 | `DCSC_PERSIST_SESSIONS` | Set `false` for an intentionally stateless client. |
 | `DCSC_LOG_LEVEL` | `trace`, `debug`, `info`, `warn`, `error`, or `silent`; logs use stderr. |
@@ -179,11 +170,11 @@ upstream error bodies to stderr.
 
 Start with a read-only request such as:
 
-> Check Lenovo DCSC health, then find current products matching "SR630 V3".
+> Check the Lenovo DCSC settings, then find current products matching "SR630 V3".
 
-The client should call `dcsc_health` and `dcsc_find_products`. A typical design
-flow is `dcsc_find_products` → `dcsc_launch` → `dcsc_list_options` →
-`dcsc_get_feature` → `dcsc_configure` → `dcsc_validate` → `dcsc_export`.
+The client should call `dcsc_settings_get` and `dcsc_search`. A typical design
+flow is `dcsc_search` → `dcsc_launch` → `dcsc_configuration_get` →
+`dcsc_configure` → `dcsc_validate` → `dcsc_export`.
 
 Prices are anonymous Lenovo list prices for the selected country and currency;
 they are not quotes, partner pricing, or bid pricing. The server drives an
@@ -206,8 +197,8 @@ are outside the anonymous workflow.
   Node executable rather than `node`, and fully restart the desktop app.
 - `Invalid DCSC configuration`: inspect the named field, the configured JSON,
   and any `DCSC_*` overrides. Environment variables take precedence.
-- Missing prior sessions: confirm that this client still points to its original
-  `DCSC_SESSION_FILE`. Do not merge session files by hand.
+- Missing prior sessions: if this client sets `DCSC_SESSION_FILE`, confirm that
+  it still points to the original path. Do not merge session files by hand.
 - Long operation times out in Codex: use the supplied TOML example with
   `tool_timeout_sec = 900`. DCSC exports can legitimately take several minutes.
 - HTTP 499, 502, 503, or 504: let the server's breaker/backoff recover. Avoid
