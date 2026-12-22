@@ -81,4 +81,39 @@ describe('clients that share one session folder', () => {
     await a.createManyAtomic([server('US__new')], { newWorkspaceId: 'new' });
     expect(client(3).listWorkspaces().map((workspace) => workspace.id).sort()).toEqual(['a-old', 'new']);
   });
+
+  it('find a server added elsewhere after saving something of their own, also in a new client', async () => {
+    const { client } = sharedFolder();
+    const a = client();
+    await a.createManyAtomic([server('US__one')], { newWorkspaceId: 'ws' });
+    const b = client();
+    const { sessions } = await a.createManyAtomic([server('US__two')], { workspaceHandle: 'ws' });
+    await b.createManyAtomic([server('US__other')], { newWorkspaceId: 'other' });
+    for (const store of [b, client()]) expect(store.get(sessions[0]!.id)?.configurationId).toBe('US__two');
+  });
+
+  it('count the workspaces of every client towards the capacity', async () => {
+    const { client } = sharedFolder();
+    const clients = [client(2), client(2), client(2)];
+    for (const [index, store] of clients.entries()) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await store.createManyAtomic([server(`US__${index}`)], { newWorkspaceId: `ws${index}` });
+    }
+    expect(client(9).listWorkspaces().map((workspace) => workspace.id).sort()).toEqual(['ws1', 'ws2']);
+  });
+
+  it('never mistake their own save for one made elsewhere', async () => {
+    const { client } = sharedFolder();
+    const store = client();
+    let isDone = false;
+    const lookUpUntilDone = async (handle: () => string) => { while (!isDone) { store.get(handle()); await Promise.resolve(); } };
+    const creating = store.createManyAtomic([server('US__one')], { newWorkspaceId: 'ws' }).finally(() => { isDone = true; });
+    await Promise.all([creating, lookUpUntilDone(() => 'unknown')]);
+    const handle = (await creating).sessions[0]!.id;
+    isDone = false;
+    await Promise.all([setQuantity(store, handle, 2).finally(() => { isDone = true; }), lookUpUntilDone(() => handle)]);
+    expect(store.get(handle)).toBe(store.getWorkspace('ws')?.configurations.get(handle));
+    expect(client().get(handle)?.raw.quantity).toBe(2);
+    expect(store.lastRestoreReport.warnings).toEqual([]);
+  });
 });

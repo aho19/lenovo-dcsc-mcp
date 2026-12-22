@@ -6,7 +6,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -195,24 +194,6 @@ describe('per-workspace persistence layout', () => {
 
     expect(existsSync(earlier)).toBe(false);
     expect(readFileSync(`${earlier}.bak`, 'utf8')).toBe('{"version":2}');
-  });
-
-  it('trusts an index entry newer than its workspace document and rescans a newer document', async () => {
-    const garbledWorkspace = async (modifiedAt: Date) => {
-      const config = persistenceConfig();
-      const source = await persistedStore(config, ['ws_a']);
-      const configurationId = [...source.getWorkspace('ws_a')!.configurations.keys()][0]!;
-      writeFileSync(workspaceFile(config, 'ws_a'), '{not json');
-      utimesSync(workspaceFile(config, 'ws_a'), modifiedAt, modifiedAt);
-      const restarted = new SessionStore();
-      loadSessions(restarted, config);
-      restarted.get(configurationId);
-      return restarted.lastRestoreReport.warnings;
-    };
-
-    expect((await garbledWorkspace(new Date(Date.now() - 60_000))).join('\n'))
-      .toMatch(/ws_a.*unreadable/i);
-    expect(await garbledWorkspace(new Date(Date.now() + 60_000))).toEqual([]);
   });
 });
 
