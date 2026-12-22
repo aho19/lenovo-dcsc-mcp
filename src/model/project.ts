@@ -120,6 +120,7 @@ export interface RuleErrorSummary {
 
 const MAX_CODES_PER_RULE_TERM = 12;
 const POWER_RULE = 'POWER_VALIDATION';
+const SUPPLY_SHORTFALL = /enough\b.*\bpower/i;
 const HIGH_LINE_VOLTAGE = /^2\d\dV@AC$/;
 const LOW_LINE_VOLTAGE = /^1\d\dV@AC$/;
 const cleanRuleText = (text: string): string => text.replace(/\((?:REMOVETAG|T):[^)]*\)|\[T:\]|##/g, '');
@@ -139,7 +140,8 @@ export function configurationRuleErrors(raw: RawConfiguration, index: ConfigInde
 /** One readable entry; DCSC messages carry ##markers##, internal tags and HTML. */
 function summarizeRuleError(section: string, source: unknown, raw: RawConfiguration, index: ConfigIndex): RuleErrorSummary {
   const error = isObject(source) ? source : { message: source };
-  const terms = Object.entries(isObject(error['hoverMap']) ? error['hoverMap'] : {}).flatMap(([term, members]) => {
+  const namedTerms = Object.entries(isObject(error['hoverMap']) ? error['hoverMap'] : {});
+  const terms = namedTerms.flatMap(([term, members]) => {
     const codes = (Array.isArray(members) ? members : []).flatMap((member) =>
       isObject(member) && typeof member['featureCode'] === 'string' ? [member['featureCode']] : []);
     const isNamedInMessage = codes.length === 1 && term.includes(`[${codes[0]}]`);
@@ -148,18 +150,18 @@ function summarizeRuleError(section: string, source: unknown, raw: RawConfigurat
   return {
     section,
     message: shortDesc(cleanRuleText(String(error['message'] ?? 'DCSC rule error')), 600),
-    ...(terms.length > 0 ? { parts: Object.fromEntries(terms) } : coveredOptions(error, section, index)),
-    ...(error['errorType'] === POWER_RULE ? voltageHint(raw) : {}),
+    ...(terms.length > 0 ? { parts: Object.fromEntries(terms) } : namedTerms.length === 0 ? coveredOptions(error, section, index) : {}),
+    ...(error['errorType'] === POWER_RULE && SUPPLY_SHORTFALL.test(String(error['message'])) ? voltageHint(raw) : {}),
   };
 }
 
-/** Some rules name no parts: list the options they cover, or say that the selected one is what they refuse. */
+/** Some rules name no parts: list the options they cover, or say which selected one they involve. */
 function coveredOptions(error: Obj, sectionTitle: string, index: ConfigIndex): Pick<RuleErrorSummary, 'parts' | 'hint'> {
   const covered = strings(error['featureCode']).filter((code) => index.byCode.has(code));
   if (covered.length === 0) return {};
   const selected = covered.filter((code) => index.selected.has(code));
   return selected.length > 0
-    ? { hint: `${selected.join(', ')} is selected and does not satisfy this rule. Remove it or change the part it depends on.` }
+    ? { hint: `This rule involves ${selected.join(', ')}, which is selected. Add what it needs, or remove it.` }
     : { parts: { [sectionTitle]: covered.slice(0, MAX_CODES_PER_RULE_TERM) } };
 }
 

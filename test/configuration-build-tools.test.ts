@@ -96,11 +96,21 @@ describe('dcsc_configure rule errors', () => {
     expect(await open.call('dcsc_configure', { salesQuantity: 2 })).toMatchObject({ ruleErrors: [{ parts: { NONRAID: ['NV76'] } }] });
     const chosen = setup([drives('NONRAID', { errors, results: [{ code: 'NV76', quantity: 1 }] })]);
     const { ruleErrors } = await chosen.call('dcsc_configure', { salesQuantity: 2 });
-    expect(ruleErrors).toEqual([expect.objectContaining({ hint: expect.stringMatching(/^NV76 is selected and does not satisfy/) })]);
+    expect(ruleErrors).toEqual([expect.objectContaining({ hint: expect.stringMatching(/^This rule involves NV76, which is selected/) })]);
   });
 
-  it.each([['115V', true], ['230V', false]])('explains a supply shortfall checked at %s', async (displayValue, isHinted) => {
-    const { call } = setup([drives('NONRAID', { errors: [{ message: 'Not enough power.', errorType: 'POWER_VALIDATION' }] })], {
+  it('adds no hint when the message already names its part', async () => {
+    const { call } = setup([drives('NONRAID', { results: [{ code: 'NV76', quantity: 1 }], errors: [
+      { message: 'If ##Drive[NV76]## is selected, a controller is required.', featureCode: ['NV76'], hoverMap: { 'Drive[NV76]': [{ featureCode: 'NV76' }] } }] })]);
+    const { ruleErrors } = await call('dcsc_configure', { salesQuantity: 2 });
+    expect(ruleErrors).toEqual([{ section: 'NONRAID', message: 'If Drive[NV76] is selected, a controller is required.' }]);
+  });
+
+  it.each([
+    ['115V', 'does not have enough available power', true], ['230V', 'does not have enough available power', false],
+    ['115V', 'The CPU is missed or not supplied.', false],
+  ])('at %s, "%s" suggests a voltage: %s', async (displayValue, message, isHinted) => {
+    const { call } = setup([drives('NONRAID', { errors: [{ message, errorType: 'POWER_VALIDATION' }] })], {
       voltage: { displayValue, type: 'AC' }, optionalVoltages: [{ displayValue: '115V', type: 'AC' }, { displayValue: '230V', type: 'AC' }] });
     const { ruleErrors } = await call('dcsc_configure', { salesQuantity: 2 });
     expect(JSON.stringify(ruleErrors).includes('set 230V@AC with dcsc_power_set')).toBe(isHinted);
