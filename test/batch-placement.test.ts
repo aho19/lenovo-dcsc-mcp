@@ -64,6 +64,22 @@ describe('batched rack placement', () => {
     expect(workspace.revision).toBe(before + 1);
   });
 
+  it('moves neighbouring items into each other\'s space in one batch', async () => {
+    const { service, workspace, nodes, ctx } = setup(2);
+    vi.spyOn(service.http, 'send').mockImplementation(async (request) => {
+      if (request.path.endsWith('/non_rack')) return { raw: [{ code: 'NODECTO', type: 'server', size: 1 }] } as never;
+      if (request.path.endsWith('/autoDerive')) return { raw: { configurations: [] } } as never;
+      const value = request.body?.kind === 'json' ? request.body.value as Record<string, unknown> : {};
+      return { raw: { rackArea: value.rackArea, nonRackArea: value.nonRackArea, connections: [] } } as never;
+    });
+    const placeFrom = (first: number) => service.placeManyInRack(workspace.id, { ctx, placements: nodes.map((node, index) =>
+      ({ rackId: 'US__rack0', sessionId: node.id, position: first + index })) });
+    await placeFrom(10);
+    await placeFrom(11);
+    expect(service.sessions.getWorkspace(workspace.id)!.rackSummaries[0]?.items.map(item => [item.id, item.position])).toEqual([
+      ['US__node0', 11], ['US__node1', 12]]);
+  });
+
   it('commits nothing when DCSC rejects one item of the batch', async () => {
     const { service, workspace, nodes, ctx } = setup(2);
     const before = state(service);
