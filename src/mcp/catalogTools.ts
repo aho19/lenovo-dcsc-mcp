@@ -2,6 +2,9 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  CATEGORY_KINDS,
+  type CategoryArgs,
+  type SearchArgs,
   categoryInfo,
   searchCatalog,
   settingsGet,
@@ -12,102 +15,13 @@ import { guard } from './toolSupport.js';
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
-const solutionMode = z.string().optional();
-const fingerprint = z.string().optional();
-const pageOffset = z.number().int().min(0).optional();
-const rowLimit = z.number().int().min(1).max(50).optional();
-const detailPath = z.array(z.string()).optional();
-/** Offset, limit and path that page a large raw result; continuations carry them. */
-const rawPaging = { offset: pageOffset, limit: z.number().int().min(1).max(50).optional(), path: detailPath };
+const SEARCH_KINDS = ['products', 'tree', 'parts', 'preconfigured', 'sids', 'serviceProducts', 'software', 'specialty'] as const;
 
-const searchSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('products'),
-    query: z.string().min(1).describe('Name, model or part number.'),
-    type: z.enum(['CTO', 'LFO']).optional().describe('Configure-to-order or preconfigured only.'),
-    solutionMode, offset: pageOffset, limit: rowLimit, path: detailPath, expectedCatalogFingerprint: fingerprint,
-  }),
-  z.object({
-    kind: z.literal('tree'),
-    categoryPath: z.array(z.string()).optional().describe('Breadcrumb, e.g. ["Servers", "Rack Server"]; omit for the top level.'),
-    categoryOffset: pageOffset.describe('Category cursor from a continuation.'),
-    detailPath,
-    solutionMode, offset: pageOffset, limit: rowLimit, expectedCatalogFingerprint: fingerprint,
-  }),
-  z.object({
-    kind: z.literal('parts'),
-    query: z.string().min(1).describe('Part number or keyword.'),
-    types: z.array(z.enum(['SOFTWARE', 'SERVICE', 'HARDWARE'])).min(1).optional().describe('Restrict part types.'),
-    mode: z.enum(['CTO', 'LFO']).optional().describe('Lookup mode, default CTO.'),
-    includeSupplyStatus: z.boolean().optional().describe('Add shipping lead times for the first match.'),
-    supplyStatusType: z.string().optional().describe('Option (default), CTO or LFO.'),
-    solutionMode, offset: pageOffset, limit: rowLimit, path: detailPath, expectedCatalogFingerprint: fingerprint,
-  }),
-  z.object({ kind: z.literal('preconfigured'), offset: pageOffset, limit: rowLimit, path: detailPath, expectedCatalogFingerprint: fingerprint }),
-  z.object({
-    kind: z.literal('sids'),
-    categoryId: z.string().min(1).describe('SID category id.'),
-    query: z.string().optional().describe('SID number.'),
-    tceFlag: z.boolean().optional(),
-    offset: pageOffset, limit: z.number().int().min(1).max(25).optional().describe('Rows per page (default 10).'),
-  }),
-  z.object({
-    kind: z.literal('serviceProducts'),
-    query: z.string().describe('Code or name text; "" lists all.'),
-    solutionMode, offset: pageOffset, limit: rowLimit, path: detailPath, expectedCatalogFingerprint: fingerprint,
-  }),
-  z.object({
-    kind: z.literal('software'),
-    productCode: z.string().min(1).describe('MT, CTO or LFO ID.'),
-    mode: z.enum(['CTO', 'LFO']).optional().describe('Default CTO.'),
-    solutionMode, offset: pageOffset, limit: rowLimit, path: detailPath, expectedCatalogFingerprint: fingerprint,
-  }),
-  z.object({
-    kind: z.literal('specialty'),
-    catalog: z.enum(['lvr', 'converged', 'promotion']).optional().describe('Default lvr.'),
-    categoryId: z.string().optional().describe('converged: category detail. promotion: filter.'),
-    subType: z.enum(['hierarchies', 'sid', 'lfo', 'option']).optional().describe('promotion only.'),
-    query: z.string().optional().describe('Text filter for lvr and converged lists.'),
-    solutionMode, ...rawPaging,
-  }),
-]);
-
-const categoryId = z.string().min(1).describe('e.g. "STG@Servers@Rack Server".');
-const ctoCode = z.string().min(1).describe('Product code.');
-
-const categorySchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('detail'), categoryId,
-    isTruScale: z.boolean().optional().describe('Use TruScale reference solution routing.'),
-    offset: pageOffset, limit: z.number().int().min(1).max(50).optional().describe('Maximum children, products or categories to return.'), path: detailPath,
-  }),
-  z.object({ kind: z.literal('services'), solutionMode, ...rawPaging }),
-  z.object({ kind: z.literal('caseStudies'), caseStudyId: z.string().optional().describe('Default all.'), ...rawPaging }),
-  z.object({ kind: z.literal('conditions'), categoryId, ...rawPaging }),
-  z.object({
-    kind: z.literal('products'), categoryId,
-    conditions: z.string().optional().describe('Filter conditions as the JSON string from kind conditions.'),
-    pageNumber: z.number().int().min(1).optional().describe('1-based upstream page.'),
-    pageSize: z.number().int().min(1).max(50).optional().describe('Upstream page size.'),
-    topChoice: z.boolean().optional().describe('Top choices only.'),
-    ...rawPaging,
-  }),
-  z.object({ kind: z.literal('topChoiceCountry'), ...rawPaging }),
-  z.object({ kind: z.literal('productFunctions'), ctoCode, ...rawPaging }),
-  z.object({ kind: z.literal('displayOrders'), ctoCode, ...rawPaging }),
-  z.object({ kind: z.literal('staticFeatures'), ctoCode, tab: z.string().min(1).describe('Tab name.'), ...rawPaging }),
-]);
-
-/** Continuations built by the app functions carry flat arguments; the tools take them under one property. */
-function nestContinuations(value: unknown, tool: string, property: string): unknown {
-  if (Array.isArray(value)) return value.map((entry) => nestContinuations(entry, tool, property));
-  if (value === null || typeof value !== 'object') return value;
-  const record = value as Record<string, unknown>;
-  if (record['tool'] === tool && typeof record['arguments'] === 'object' && record['arguments'] !== null) {
-    return { ...record, arguments: { [property]: record['arguments'] } };
-  }
-  return Object.fromEntries(Object.entries(record).map(([key, entry]) => [key, nestContinuations(entry, tool, property)]));
-}
+const paging = {
+  offset: z.number().int().min(0).optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+  path: z.array(z.string()).optional().describe('From a continuation.'),
+};
 
 export function registerCatalogTools(server: McpServer, service: DcscService): void {
 
@@ -148,10 +62,29 @@ export function registerCatalogTools(server: McpServer, service: DcscService): v
       annotations: READ_ONLY,
       title: 'Search the DCSC catalog',
       description:
-        'Searches the catalog by kind: tree browses categories, preconfigured lists CTO/LFO codes, serviceProducts lists products that take service packs, software lists software for a product ID. Pass path, offset and expectedCatalogFingerprint from continuations unchanged.',
-      inputSchema: { search: searchSchema },
+        'Searches the catalog by kind: products (name, model or code), tree (browse categories), parts (part number or keyword), preconfigured (CTO/LFO codes), sids (reference SIDs of a categoryId), serviceProducts (products that take service packs), software (software for a productCode), specialty.',
+      inputSchema: {
+        kind: z.enum(SEARCH_KINDS),
+        query: z.string().optional().describe('Required for products and parts.'),
+        type: z.enum(['CTO', 'LFO']).optional().describe('products: configure-to-order or preconfigured only.'),
+        solutionMode: z.string().optional(),
+        categoryPath: z.array(z.string()).optional().describe('tree: breadcrumb, e.g. ["Servers", "Rack Server"]; omit for the top level.'),
+        types: z.array(z.enum(['SOFTWARE', 'SERVICE', 'HARDWARE'])).min(1).optional().describe('parts'),
+        mode: z.enum(['CTO', 'LFO']).optional().describe('parts, software: default CTO.'),
+        includeSupplyStatus: z.boolean().optional().describe('parts: add supply status of the first match.'),
+        supplyStatusType: z.string().optional().describe('parts: Option (default), CTO or LFO.'),
+        categoryId: z.string().optional().describe('sids (required), specialty'),
+        tceFlag: z.boolean().optional().describe('sids'),
+        productCode: z.string().optional().describe('software: MT, CTO or LFO ID.'),
+        catalog: z.enum(['lvr', 'converged', 'promotion']).optional().describe('specialty: default lvr.'),
+        subType: z.enum(['hierarchies', 'sid', 'lfo', 'option']).optional().describe('specialty promotion.'),
+        ...paging,
+        categoryOffset: z.number().int().min(0).optional().describe('From a continuation.'),
+        detailPath: z.array(z.string()).optional().describe('From a continuation.'),
+        expectedCatalogFingerprint: z.string().optional().describe('From a continuation.'),
+      },
     },
-    async (args) => guard(async () => nestContinuations(await searchCatalog(service, args.search), 'dcsc_search', 'search'), 'dcsc_search failed'),
+    async (args) => guard(() => searchCatalog(service, args as SearchArgs), 'dcsc_search failed'),
   );
 
   server.registerTool(
@@ -160,9 +93,22 @@ export function registerCatalogTools(server: McpServer, service: DcscService): v
       annotations: READ_ONLY,
       title: 'Open a DCSC category page',
       description:
-        'Reads a category page. Pass path from continuations unchanged.',
-      inputSchema: { category: categorySchema },
+        'Reads a category page or its helper data. conditions returns the filter string products accepts.',
+      inputSchema: {
+        kind: z.enum(CATEGORY_KINDS),
+        categoryId: z.string().optional().describe('detail, conditions, products (required), e.g. "STG@Servers@Rack Server".'),
+        ctoCode: z.string().optional().describe('productFunctions, displayOrders, staticFeatures (required).'),
+        tab: z.string().optional().describe('staticFeatures (required): tab name.'),
+        isTruScale: z.boolean().optional().describe('detail: TruScale reference solution routing.'),
+        solutionMode: z.string().optional().describe('services'),
+        caseStudyId: z.string().optional().describe('caseStudies: default all.'),
+        conditions: z.string().optional().describe('products: filter from kind conditions.'),
+        pageNumber: z.number().int().min(1).optional().describe('products: 1-based.'),
+        pageSize: z.number().int().min(1).max(50).optional().describe('products'),
+        topChoice: z.boolean().optional().describe('products'),
+        ...paging,
+      },
     },
-    async (args) => guard(async () => nestContinuations(await categoryInfo(service, args.category), 'dcsc_category', 'category'), 'dcsc_category failed'),
+    async (args) => guard(() => categoryInfo(service, args as CategoryArgs), 'dcsc_category failed'),
   );
 }

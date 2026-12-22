@@ -29,7 +29,7 @@ export function projectCatalogBrowsePage(options: {
     path: options.path,
     categories: options.categories,
     products: options.products,
-  })).digest('hex');
+  })).digest('hex').slice(0, 12);
   if (options.expectedCatalogFingerprint !== undefined && options.expectedCatalogFingerprint !== fingerprint) {
     throw new Error(`The catalog or query context changed. Restart ${options.tool} without expectedCatalogFingerprint and offsets to enumerate the current results.`);
   }
@@ -67,7 +67,6 @@ export function projectCatalogBrowsePage(options: {
   };
   const result = (): Row => ({
     path: options.path,
-    catalogFingerprint: fingerprint,
     categories,
     categoryPage: {
       offset: options.categoryOffset,

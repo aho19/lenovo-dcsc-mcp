@@ -1,5 +1,5 @@
 import { reconcileImportedSoftwareCatalog, SERVICE_METADATA_REFRESH_WARNING } from '../domain/importStandalone.js';
-import { fetchSupplyStatus, summarizeSupply, type SupplySummary } from '../domain/supplyStatus.js';
+import { describeSupply, fetchSupplyStatus } from '../domain/supplyStatus.js';
 import { renderRackImage } from '../domain/rackImage.js';
 import {
   buildExportData,
@@ -68,7 +68,6 @@ export type PartLookupItem = {
   code: string;
   description: string;
   type: string;
-  nextAction: string;
 };
 
 export interface PartLookupArgs {
@@ -79,10 +78,11 @@ export interface PartLookupArgs {
   expectedCatalogFingerprint?: string | undefined;
 }
 
-export interface SupplyStatusProjection extends Partial<SupplySummary> {
+export interface SupplyStatusProjection {
   code: string;
   type: string;
   country: string;
+  supply: string;
   shippingStatus: unknown;
 }
 
@@ -189,7 +189,7 @@ export async function lookupParts(rt: Runtime, args: PartLookupArgs) {
       ...(args.types !== undefined ? { types: args.types } : {}),
     });
     items = result.items.map((item) => ({ code: item.code, description: item.description,
-      type: item.type, nextAction: item.nextAction }));
+      type: item.type }));
     snapshots.delete(snapshotKey);
     snapshots.set(snapshotKey, { at: now, items });
     while (snapshots.size > MAX_PART_LOOKUP_SNAPSHOTS) {
@@ -217,7 +217,7 @@ export async function partSupplyStatus(
       code: supply.code,
       type: supply.type,
       country: supply.country,
-      ...summarizeSupply(supply.shippingStatus),
+      supply: describeSupply(supply.shippingStatus),
       shippingStatus: supply.shippingStatus,
     };
   } catch {
@@ -225,6 +225,7 @@ export async function partSupplyStatus(
       code: targetCode,
       type,
       country: ctx.locale.country,
+      supply: 'unknown',
       shippingStatus: [],
     };
   }

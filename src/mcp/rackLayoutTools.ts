@@ -374,7 +374,7 @@ export function registerRackLayoutTools(server: McpServer, service: DcscService)
             expectedRevision: args.expectedRevision, ctx });
           return { ...writeHeader(service, args.session),
             copy: projectSummary({ sessionId: copy.id, revision: service.sessions.getWorkspace(copy.workspaceId)!.revision, raw: copy.raw, index: copy.index,
-              currency: copy.locale.currency, country: copy.locale.country, pricedAt: copy.pricedAt }),
+              currency: copy.locale.currency, country: copy.locale.country }),
             configurationId: copy.configurationId, name: copy.raw.name,
             nestedConfigurationsCreated: nestedCopies.length,
             source: { session: source.id, configurationId: source.configurationId }, placement };

@@ -93,7 +93,7 @@ export async function runValidationJob(
   let job: ValidationJob = {
     version: 1,
     ...(options.target ? { target: structuredClone(options.target) } : {}),
-    id: `${options.validatedRevision}:${validationPayloadSha256(exportPayload, mode)}:${startedAt}`,
+    id: `${options.validatedRevision}:${validationPayloadSha256(exportPayload, mode).slice(0, 12)}:${startedAt}`,
     payloadSha256: validationPayloadSha256(exportPayload, mode),
     validatedRevision: options.validatedRevision,
     mode,

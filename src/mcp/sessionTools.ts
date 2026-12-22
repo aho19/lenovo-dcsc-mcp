@@ -100,7 +100,6 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
               index: session.index,
               currency: session.locale.currency,
               country: session.locale.country,
-              pricedAt: session.pricedAt,
             }),
             ...(outcome.kind === 'configuration'
               ? {
