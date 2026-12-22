@@ -48,6 +48,8 @@ export function createWeb(outDir: string) {
     const context = await browser.newContext({
       viewport: { width: 1920, height: 1080 }, serviceWorkers: 'block', acceptDownloads: true,
     });
+    // What the site stores for "Don't change": its change-country prompt otherwise closes open menus outside the US.
+    await context.addInitScript(() => { if (location.hostname === 'dcsc.lenovo.com') localStorage.setItem('lock-country', 'true'); });
     contexts.push(context);
     return context.newPage();
   };

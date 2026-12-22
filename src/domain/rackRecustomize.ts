@@ -2,6 +2,7 @@ import type { RawConfiguration } from '../model/types.js';
 import type { WorkspaceSession } from '../model/session.js';
 import { usesCtoWire } from './modeFamily.js';
 import { buildAutoDeriveRequest } from './reduce.js';
+import { isObject } from '../util/coerce.js';
 import { autoDerivePath, type AutoDerivePath } from './endpoints.js';
 
 export interface RackRecustomizePlan {
@@ -65,10 +66,9 @@ export function buildRackRecustomizePlan(
 }
 
 /**
- * Validates the partial autoDerive response before its target configuration is
- * atomically published. The SPA receives exactly one configuration here and
- * replaces that configuration by identity; unrelated workspace members stay
- * intact.
+ * Validates the partial autoDerive response before its rack is atomically
+ * published. When the rack holds cloned servers, DCSC also returns the clone
+ * source; only the customized rack is taken, so other members stay intact.
  */
 export function parseRackRecustomizeResult(
   raw: unknown,
@@ -78,17 +78,12 @@ export function parseRackRecustomizeResult(
     throw new Error('DCSC rack recustomization returned a non-object response. No local state was changed.');
   }
   const response = raw as Record<string, unknown>;
-  if (!Array.isArray(response['configurations']) || response['configurations'].length !== 1) {
-    throw new Error('DCSC rack recustomization did not return exactly one configuration. No local state was changed.');
+  const matches = (Array.isArray(response['configurations']) ? response['configurations'] : [])
+    .filter((candidate): candidate is RawConfiguration => isObject(candidate) && candidate['id'] === rackConfigurationId);
+  if (matches.length !== 1) {
+    throw new Error(`DCSC rack recustomization returned rack ${rackConfigurationId} ${matches.length} times instead of once. No local state was changed.`);
   }
-  const candidate = response['configurations'][0];
-  if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
-    throw new Error('DCSC rack recustomization returned an invalid configuration. No local state was changed.');
-  }
-  const configuration = candidate as RawConfiguration;
-  if (configuration.id !== rackConfigurationId) {
-    throw new Error(`DCSC rack recustomization returned configuration ${String(configuration.id)} instead of ${rackConfigurationId}. No local state was changed.`);
-  }
+  const configuration = matches[0]!;
   if (!Array.isArray(configuration.tabs)) {
     throw new Error('DCSC rack recustomization returned an incomplete configuration without tabs. No local state was changed.');
   }
