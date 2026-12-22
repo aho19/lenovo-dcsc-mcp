@@ -53,9 +53,10 @@ is stored under the XDG state directory (normally `~/.local/state/lenovo-dcsc`)
 and exports under the XDG data directory (normally
 `~/.local/share/lenovo-dcsc/artifacts`).
 
-Several clients can run at once. Each writes only the workspaces it changes, so
-avoid editing the same workspace in two clients at the same time: the last save
-wins.
+Several clients can run at once, and each picks up what the others saved. If two
+change the same workspace at the same moment, the second save is refused and
+nothing is lost: read the workspace again and retry. The 20 most recently used
+workspaces are kept across all clients.
 
 To keep a client's work apart, give it its own absolute locations:
 
