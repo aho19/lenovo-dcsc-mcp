@@ -75,6 +75,24 @@ it('derives and durably commits configuration-ID metadata with the hardware edit
   expect(session.index.selected.get('BFYE')).toBe(1);
 });
 
+it.each(['loose', 'racked'])('sends the assigned configuration ID when validating one %s server', async (place) => {
+  const { service, session, workspace, send } = setup();
+  await service.configure(session, [{ section: 'UEFI', code: 'BFYB', quantity: 1 }], service.newCtx());
+  if (place === 'racked') {
+    await service.sessions.transact(workspace.id, {}, draft => {
+      draft.rackArea = [{ id: 'rack', rackItems: draft.nonRackArea.map(item => ({ ...item, position: 20 })) } as never];
+      draft.nonRackArea = [];
+    });
+  }
+  let body: { workspace?: { nonRackArea: Array<{ derivedResults: unknown[] }> } } = {};
+  send.mockImplementation(async request => {
+    if (request.path === '/lmc_validation' && request.body?.kind === 'json') body = request.body.value as typeof body;
+    return { raw: request.path.endsWith('/result') ? ['finish'] : [{ uuid: 'job' }] } as never;
+  });
+  expect((await service.validate(session.id, service.newCtx())).isValid).toBe(true);
+  expect(body.workspace?.nonRackArea[0]?.derivedResults).toEqual([{ ...feature, name: 'CONFIG_ID' }]);
+});
+
 it('publishes neither physical metadata nor selections if persistence rejects the edit', async () => {
   const { service, session, workspace } = setup();
   const before = structuredClone({ raw: session.raw, layout: workspace.nonRackArea, revision: workspace.revision });

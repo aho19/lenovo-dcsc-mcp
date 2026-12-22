@@ -10,6 +10,8 @@ import path from 'node:path';
 import { ConfigSchema } from '../../../src/config/schema.js';
 import { buildExportData } from '../../../src/domain/reduce.js';
 import { validationPayloadSha256 } from '../../../src/domain/validationJobs.js';
+import { listFindings } from '../../../src/mcp/validationTools.js';
+import type { LocalMessage } from '../../../src/domain/validate.js';
 import { SessionStore } from '../../../src/session/SessionStore.js';
 import { loadSessions } from '../../../src/session/persist.js';
 import { readJsonProjection } from '../../lib/read-json-projection.js';
@@ -98,20 +100,18 @@ async function verifyInspection(h: Harness, name: string, session: string, repor
   h.compare(`${name}:breached`, headroom.map(object).filter(entry => array(entry['breached']).length > 0)
     .map(entry => ({ configuration: entry['configuration'], breached: entry['breached'] })), report['breached'] ?? []);
 
-  const listed = localDiagnostics.filter(diagnostic => object(diagnostic)['severity'] !== 'info');
   if (report['compacted'] !== true) {
-    h.compare(`${name}:inline-messages`, authoritativeMessages, report['messages'] ?? []);
-    h.compare(`${name}:inline-localDiagnostics`, listed, report['localDiagnostics'] ?? []);
+    h.compare(`${name}:inline-messages`, listFindings(authoritativeMessages as LocalMessage[]), report['messages'] ?? []);
+    h.compare(`${name}:inline-localDiagnostics`, listFindings(localDiagnostics as LocalMessage[]), report['localDiagnostics'] ?? []);
     return;
   }
   const pages = object(report['pages']);
-  for (const [field, expectedPath, total, saved] of [
-    ['messages', ['report', 'messages'], authoritativeMessages.length, authoritativeMessages],
-    ['localDiagnostics', ['projection', 'localDiagnostics'], listed.length, localDiagnostics],
+  for (const [field, expectedPath, saved] of [
+    ['messages', ['report', 'messages'], authoritativeMessages],
+    ['localDiagnostics', ['projection', 'localDiagnostics'], localDiagnostics],
   ] as const) {
-    if (total === 0) continue;
+    if (pages[field] === undefined) continue;
     const page = object(pages[field]);
-    assert.equal(page['total'], total, `${field} page total does not match the saved job.`);
     const link = continuation(page['inspect'], session, jobId, [...expectedPath]);
     h.compare(`${name}:continuation-${field}`, saved,
       await readJsonProjection((tool, args) => h.mcp.call(tool, args), link, 'array'));

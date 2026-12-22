@@ -127,6 +127,7 @@ export interface RuleErrorSummary {
 
 const MAX_CODES_PER_RULE_TERM = 12;
 const cleanRuleText = (text: string): string => text.replace(/\((?:REMOVETAG|T):[^)]*\)|\[T:\]|##/g, '');
+export const readableRuleText = (text: string, max = Infinity): string => shortDesc(cleanRuleText(text), max);
 
 /** One readable line per rule error; DCSC messages carry ##markers##, internal tags and HTML. */
 export function summarizeRuleErrors(errors: ConfigurationError[]): RuleErrorSummary[] {
@@ -140,7 +141,7 @@ export function summarizeRuleErrors(errors: ConfigurationError[]): RuleErrorSumm
     });
     return {
       section,
-      message: shortDesc(cleanRuleText(String(error['message'] ?? 'DCSC rule error')), 600),
+      message: readableRuleText(String(error['message'] ?? 'DCSC rule error'), 600),
       ...(terms.length > 0 ? { parts: Object.fromEntries(terms) } : {}),
     };
   }));

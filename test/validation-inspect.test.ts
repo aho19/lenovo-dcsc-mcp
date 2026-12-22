@@ -4,7 +4,7 @@ import { ConfigSchema } from '../src/config/schema.js';
 import { reduceConfiguration } from '../src/domain/reduce.js';
 import { DcscService } from '../src/mcp/service.js';
 import { registerTools } from '../src/mcp/tools.js';
-import { projectValidationToolResult } from '../src/mcp/validationTools.js';
+import { listFindings, projectValidationToolResult } from '../src/mcp/validationTools.js';
 import { registerSessionTools } from '../src/mcp/sessionTools.js';
 import { projectJsonPage } from '../src/model/pagedJson.js';
 import type { RawConfiguration } from '../src/model/types.js';
@@ -151,6 +151,21 @@ describe('bounded validation result projection', () => {
     expect(projectValidationToolResult(full, { session: 'ws', jobId: 'job' })).toBe(full);
   });
 
+  it('lists errors before warnings, drops progress lines and folds the combinations of one rule table', () => {
+    const findings = listFindings([
+      { severity: 'info', message: 'Slot Adapter Check Start=====' },
+      { severity: 'warning', message: 'Efficiency mode', sourcePath: '$.tabs[0]' },
+      { severity: 'error', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKB Quantity is 0' },
+      { severity: 'error', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKF Quantity is 0' },
+      { severity: 'error', message: 'If 1x ##All PCIe Cards(REMOVETAG:GR_X8)## is selected, a riser is required: <br/>' },
+    ]);
+    expect(findings).toEqual([
+      { severity: 'error', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKB Quantity is 0', similar: 1 },
+      { severity: 'error', message: 'If 1x All PCIe Cards is selected, a riser is required:' },
+      { severity: 'warning', message: 'Efficiency mode' },
+    ]);
+  });
+
   const job = { session: 'ws', jobId: 'job' };
   const inspect = (path: string[]) => ({ tool: 'dcsc_workspace_get', arguments: {
     session: 'ws', view: 'validation', jobId: 'job', path, offset: 0, limit: 20 } });
@@ -167,11 +182,12 @@ describe('bounded validation result projection', () => {
     expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(8_000);
     expect(compact).toMatchObject({ isValid: false, status: 'invalid', counts: { error: 21, localWarning: 7 },
       breached: full.breached, compacted: true, pages: {
-        messages: { total: 21, inspect: inspect(['report', 'messages']) },
-        localDiagnostics: { total: 7, inspect: inspect(['projection', 'localDiagnostics']) },
+        messages: { inspect: inspect(['report', 'messages']) },
+        localDiagnostics: { inspect: inspect(['projection', 'localDiagnostics']) },
       } });
     const previews = compact['messages'] as Array<{ code: string; message: string }>;
-    expect(previews.map(entry => entry.code)).toEqual(['B923-0', 'B923-1', 'B923-2']);
+    expect(previews.slice(0, 3).map(entry => entry.code)).toEqual(['B923-0', 'B923-1', 'B923-2']);
+    expect(previews.length).toBeGreaterThan(5);
     expect([...previews[0]!.message].length).toBeLessThanOrEqual(281);
   });
 
