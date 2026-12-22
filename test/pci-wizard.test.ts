@@ -12,6 +12,7 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/parity/pci-wizard.js
   validationResponse: Obj; deriveOption: Obj; cancelRequest: { pciWizardOption: Obj }; cancelResponse: Obj; spareCancelRequest: { pciWizardOption: Obj }; spareCancelResponse: Obj; spareCancelDeriveOption: Obj; spareCancelFinalOption: Obj; alternativeRequest: { pciWizardOption: Obj }; alternativeResponse: Obj; alternativeDeriveOption: Obj;
 };
 const change = { optionId: '1P Rear5-a', rowId: '2', enabled: true };
+const edit = { optionId: '1P Rear5-a', rows: [{ rowId: '2', enabled: true }] };
 const services: DcscService[] = [];
 afterEach(async () => { await Promise.all(services.splice(0).map(s => s.close())); });
 function setup() {
@@ -73,7 +74,7 @@ it('commits the authoritative four-slot derive result, and undo restores the two
     throw new Error(`Unexpected request ${request.path}`);
   });
   const initial = pciWizardWireFields(session.raw);
-  await service.setPciWizard(session.id, change, workspace.revision, service.newCtx());
+  await service.setPciWizard(session.id, edit, workspace.revision, service.newCtx());
   expect(send).toHaveBeenCalledTimes(2);
   expect(results(pciWizardWireFields(session.raw)['pciWizardOption'] as Obj)).toHaveLength(4);
   await service.sessions.undoWorkspace(workspace.id, workspace.revision);
@@ -84,12 +85,12 @@ it('rejects stale revisions before HTTP and rolls back validation or derive fail
   const { service, session, workspace } = setup();
   const before = structuredClone(session.raw);
   const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: { code: 0, massage: 'Rejected' } } as never);
-  await expect(service.setPciWizard(session.id, change, workspace.revision + 1, service.newCtx())).rejects.toThrow(/Revision conflict/);
+  await expect(service.setPciWizard(session.id, edit, workspace.revision + 1, service.newCtx())).rejects.toThrow(/Revision conflict/);
   expect(send).not.toHaveBeenCalled();
-  await expect(service.setPciWizard(session.id, change, workspace.revision, service.newCtx())).rejects.toThrow(/Rejected/);
+  await expect(service.setPciWizard(session.id, edit, workspace.revision, service.newCtx())).rejects.toThrow(/Rejected/);
   expect(session.raw).toEqual(before);
   send.mockReset().mockResolvedValueOnce({ raw: fixture.validationResponse } as never).mockRejectedValueOnce(new Error('Derive failed'));
-  await expect(service.setPciWizard(session.id, change, workspace.revision, service.newCtx())).rejects.toThrow(/Derive failed/);
+  await expect(service.setPciWizard(session.id, edit, workspace.revision, service.newCtx())).rejects.toThrow(/Derive failed/);
   expect(session.raw).toEqual(before);
 });
 
@@ -104,7 +105,7 @@ it('validates every linked member and rolls back the group if one member rejects
   const revision = workspace.revision;
   const send = vi.spyOn(service.http, 'send').mockResolvedValueOnce({ raw: fixture.validationResponse } as never)
     .mockResolvedValueOnce({ raw: { code: 0, massage: 'Linked slot rejected' } } as never);
-  await expect(service.setPciWizard(second.id, change, revision, service.newCtx())).rejects.toThrow(/Linked slot rejected/);
+  await expect(service.setPciWizard(second.id, edit, revision, service.newCtx())).rejects.toThrow(/Linked slot rejected/);
   expect(send).toHaveBeenCalledTimes(2);
   expect([session.raw, second.raw]).toEqual(initial);
   expect(workspace.revision).toBe(revision);
@@ -121,7 +122,7 @@ it('rejects generic riser edits before HTTP and does not publish a wizard edit w
     .rejects.toThrow(/dcsc_wizard_set/);
   expect(send).not.toHaveBeenCalled();
   service.sessions.setPersistenceWriter(async () => { throw new Error('disk full'); });
-  await expect(service.setPciWizard(session.id, change, workspace.revision, service.newCtx()))
+  await expect(service.setPciWizard(session.id, edit, workspace.revision, service.newCtx()))
     .rejects.toMatchObject({ localNotCommitted: true, remoteApplied: true });
   expect(session.raw).toEqual(before);
   service.sessions.setPersistenceWriter(async () => undefined);
@@ -140,7 +141,7 @@ it('applies authoritative linked derivation to both members when editing a non-r
       updateConfigurationIds: [session.configurationId, 'second'] };
     return { raw: { configurations: [derived] } } as never;
   });
-  const edited = await service.setPciWizard(second.id, change, workspace.revision, service.newCtx());
+  const edited = await service.setPciWizard(second.id, edit, workspace.revision, service.newCtx());
   expect(edited.affectedConfigurationIds).toEqual([session.configurationId, 'second']);
   for (const member of [session, second]) {
     expect(results(pciWizardWireFields(member.raw)['pciWizardOption'] as Obj)).toHaveLength(4);
@@ -176,4 +177,45 @@ it('matches native alternative-riser selection and accepts code2 without a warni
   expect(results(accepted)).toEqual(results(fixture.alternativeDeriveOption));
   expect(accepted['solutionPrice']).toBe(fixture.alternativeDeriveOption['solutionPrice']);
   expect(() => acceptPciWizardValidation(staged.option, { ...fixture.alternativeResponse, code: '2.1', massage: 'In use' }, 'add')).toThrow(/In use/);
+});
+
+
+it('sets several riser rows with one validation each and a single derive', async () => {
+  const { service, session, workspace } = setup();
+  const validated: Obj[] = [];
+  const send = vi.spyOn(service.http, 'send').mockImplementation(async request => {
+    if (request.path === '/pci_wizard/validate/additional/slot') {
+      const body = (request.body as { value: Obj }).value;
+      validated.push(body);
+      return { raw: validated.length === 1 ? fixture.validationResponse : fixture.spareCancelResponse } as never;
+    }
+    return { raw: { configurations: [{ ...structuredClone(fixture.derived),
+      pciWizard: { ...(fixture.derived['pciWizard'] as Obj), pciWizardOptions: [fixture.spareCancelFinalOption] } }] } } as never;
+  });
+  const revision = workspace.revision;
+  await service.setPciWizard(session.id, { optionId: '1P Rear5-a',
+    rows: [{ rowId: '2', enabled: true }, { rowId: '0', enabled: false }] }, revision, service.newCtx());
+  expect(send.mock.calls.map(([request]) => request.path)).toEqual([
+    '/pci_wizard/validate/additional/slot', '/pci_wizard/validate/additional/slot', '/ctos/autoDerive']);
+  expect(validated.map(body => body['operate'])).toEqual(['add', 'cancel']);
+  // The second row starts from the adapters and slots DCSC accepted for the first.
+  const first = stagePciWizardChange(fixture.before, change);
+  const accepted = withPciWizardOption(fixture.before, first.options, acceptPciWizardValidation(first.option, fixture.validationResponse));
+  const second = stagePciWizardChange(accepted, { optionId: '1P Rear5-a', rowId: '0', enabled: false });
+  expect(results(validated[1]!['pciWizardOption'] as Obj)).toEqual(results(second.option));
+  expect(results(pciWizardWireFields(session.raw)['pciWizardOption'] as Obj)).toEqual(results(fixture.spareCancelFinalOption));
+  expect(workspace.revision).toBe(revision + 1);
+});
+
+it('saves none of the riser rows when DCSC rejects a later one', async () => {
+  const { service, session, workspace } = setup();
+  const before = structuredClone(session.raw);
+  const revision = workspace.revision;
+  const send = vi.spyOn(service.http, 'send').mockResolvedValueOnce({ raw: fixture.validationResponse } as never)
+    .mockResolvedValueOnce({ raw: { code: 0, massage: 'Second row rejected' } } as never);
+  await expect(service.setPciWizard(session.id, { optionId: '1P Rear5-a',
+    rows: [{ rowId: '2', enabled: true }, { rowId: '0', enabled: false }] }, revision, service.newCtx())).rejects.toThrow(/Second row rejected/);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(session.raw).toEqual(before);
+  expect(workspace.revision).toBe(revision);
 });

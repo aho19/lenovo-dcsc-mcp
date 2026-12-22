@@ -1244,7 +1244,7 @@ async function main(): Promise<void> {
       const pci = await track('dcsc_wizard_get', { session: member.session, wizard: 'pci' });
       const savedPci = await track('dcsc_wizard_set', { session: member.session, wizard: 'pci',
         expectedRevision: (pci.json as { revision?: number }).revision,
-        optionId: '1P Rear5-a', rowId: '2', enabled: true });
+        optionId: '1P Rear5-a', rows: [{ rowId: '2', enabled: true }] });
       check('PCI wizard commits a native validated slot change', !savedPci.isError &&
         (savedPci.json as { affectedConfigurationCount?: number }).affectedConfigurationCount === 1,
       JSON.stringify(savedPci.json).slice(0, 180));

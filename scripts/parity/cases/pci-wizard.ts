@@ -53,7 +53,7 @@ export async function runPciWizard(h: Harness, linked: boolean): Promise<void> {
     const before = await mcp.call('dcsc_wizard_get', { wizard: 'pci', session });
     compare('wizard-available', true, values(before)['available']);
     await mcp.call('dcsc_wizard_get', { wizard: 'pci', session, expectedRevision: before['revision'], path: ['options', '0', 'adapterSlots'] });
-    await mcp.call('dcsc_wizard_set', { wizard: 'pci', session, expectedRevision: before['revision'], optionId: OPTION_ID, rowId: '2', enabled: true });
+    await mcp.call('dcsc_wizard_set', { wizard: 'pci', session, expectedRevision: before['revision'], optionId: OPTION_ID, rows: [{ rowId: '2', enabled: true }] });
     compare('slot-selected', expected, slots(current()));
     return before;
   });
@@ -73,7 +73,7 @@ export async function runPciWizard(h: Harness, linked: boolean): Promise<void> {
 
   await step('remove-spare', async () => {
     const removal = await mcp.call('dcsc_wizard_set', { wizard: 'pci', session, expectedRevision: saved()['revision'],
-      optionId: OPTION_ID, rowId: '0', enabled: false });
+      optionId: OPTION_ID, rows: [{ rowId: '0', enabled: false }] });
     compare('removal-affects-members', memberCount, removal['affectedConfigurationCount']);
     expected = expected.filter(slot => slot.code !== SPARE_SLOT);
     compareMembers('removal');

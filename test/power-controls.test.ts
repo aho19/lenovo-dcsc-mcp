@@ -79,7 +79,7 @@ it('retains zero load and prefers the saved report over a stale top-level defaul
 });
 
 it('rejects unavailable power, unsupported choices, invalid percentages and silently ignored settings', () => {
-  expect(() => stagePowerControls({ ...raw(), powerReportResponse: null }, { loadFactor: 30 })).toThrow(/unavailable/);
+  expect(() => stagePowerControls({ ...raw(), powerReportResponse: null, optionalVoltages: [] }, { loadFactor: 30 })).toThrow(/unavailable/);
   for (const change of [{ voltage: '480V@AC' }, { powerPolicy: 99 }, { loadFactor: -1 }, { loadFactor: 0.5 }, {}]) {
     expect(() => stagePowerControls(raw(), change)).toThrow();
   }
@@ -87,6 +87,7 @@ it('rejects unavailable power, unsupported choices, invalid percentages and sile
   expect(() => acceptPowerCalculation(staged, fixture.response)).toThrow(/did not retain/);
   expect(() => acceptPowerCalculation(staged, { powerReport: {}, errorMsg: [] })).toThrow(/no complete numeric/);
   expect(() => acceptPowerCalculation(staged, { ...fixture.response, errorMsg: ['rejected'] })).toThrow(/rejected/);
+  expect(() => acceptPowerCalculation(staged, { ...fixture.response, errorMsg: [{ message: 'Not enough power.' }] })).toThrow(/Not enough power/);
 });
 
 it('updates linked members atomically, keeps units independent and supports workspace undo', async () => {
@@ -156,4 +157,27 @@ it('discovers bounded choices through the tool and invalidates navigation after 
     expectedRevision: workspace.revision, voltage: '230V@AC', loadFactor: 100 });
   expect(saved.isError).not.toBe(true);
   expect((await handlers.get('dcsc_power_get')!(continuation.arguments)).isError).toBe(true);
+});
+
+
+it.each([
+  ['DCSC has not calculated a report', null],
+  ['the power supplies fail at the current voltage', {
+    powerReport: { inputPower: null, inputCurrent: null, apparentPower: null, heatGeneration: null,
+      loadFactor: 70, operatingVoltage: '115V-AC', empty: false },
+    errorMsg: [{ message: 'Not enough available power.', errorType: 'POWER_VALIDATION' }] }],
+])('sets the voltage when %s', async (_name, powerReportResponse) => {
+  const { service, first, workspace } = setup();
+  const powerError = { message: 'Not enough available power.' };
+  const configuration = { ...raw(), tabs: [{ title: 'Power', subTabs: [{ title: 'Power', sections: [
+    { name: 'POWERSUPPLY', results: [], errors: powerReportResponse ? [powerError, { message: 'Other rule' }] : [{ message: 'Other rule' }] }] }] }], loadFactor: undefined, powerReportResponse } as RawConfiguration;
+  await service.sessions.transact(workspace.id, {}, async draft => { draft.configurations.get(first.id)!.raw = configuration; });
+  expect(service.inspectPowerControls(first.id)).toMatchObject({ available: true, reportAvailable: false, current: { voltage: '115V@AC' } });
+  const accepted = structuredClone(fixture.response);
+  (accepted['powerReport'] as Obj)['loadFactor'] = 70;
+  const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: accepted } as never);
+  const result = await service.setPowerControls(first.id, { voltage: '230V@AC' }, workspace.revision, service.newCtx());
+  expect(send.mock.calls[0]![0].body).toMatchObject({ value: [{ utilization: 70, operationVoltage: { displayValue: '230V' } }] });
+  expect(result).toMatchObject({ reportAvailable: true, current: { voltage: '230V@AC', loadFactor: 70 } });
+  expect(first.raw.tabs![0]!.subTabs![0]!.sections![0]!['errors']).toEqual([{ message: 'Other rule' }]);
 });
