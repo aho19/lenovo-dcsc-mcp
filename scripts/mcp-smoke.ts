@@ -68,14 +68,13 @@ async function main(): Promise<void> {
 
   // 2. launch
   const launched = await call('dcsc_launch', { productCode: code });
-  const summary = launched.json as {
-    session: string;
+  const { session } = launched.json as { session: string };
+  const summary = (await call('dcsc_configuration_get', { session })).json as {
     totalPrice: number;
     currency: string;
     tabs: string[];
     constraints: Record<string, string>;
   };
-  const session = summary.session;
   console.log(`   session=${session} total=${summary.totalPrice} ${summary.currency}`);
   console.log(`   tabs: ${summary.tabs.join(', ')}`);
   console.log(`   constraints: ${Object.keys(summary.constraints).length}`);

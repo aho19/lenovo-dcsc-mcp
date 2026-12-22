@@ -1,7 +1,7 @@
 import { browseCatalog, searchCatalogPage } from '../domain/catalog.js';
 import { querySids } from '../domain/configId.js';
 import { queryDiscoveryHelper, type DiscoveryAction } from '../domain/discoveryHelpers.js';
-import { fetchUpstreamFeatureDetails, summarizeFeatureSpec } from '../domain/featureDetails.js';
+import { fetchUpstreamFeatureDetails, summarizeFeatureSpec, type FeatureSpecSummary } from '../domain/featureDetails.js';
 import { fetchLocales } from '../domain/locale.js';
 import {
   fetchSmartLfoRecommendation,
@@ -21,11 +21,16 @@ import {
 import { projectCatalogBrowsePage } from '../model/catalogBrowsePage.js';
 import { projectCatalogPage } from '../model/catalogPage.js';
 import { projectJsonPage } from '../model/pagedJson.js';
+import { shortDesc } from '../model/project.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { searchServiceProducts, searchSoftwareForProduct } from '../domain/standalone.js';
 import { lookupParts, partSupplyStatus, pricingContext } from './standalone.js';
-import { modesContaining } from './launch.js';
+import { logger } from '../http/trace.js';
+import { errorMessage } from '../util/coerce.js';
+import { launchTree, modesContaining } from './launch.js';
+import { buildIndex, searchFeatures } from '../model/index.js';
+import type { ConfigSession } from '../model/session.js';
 import type { Runtime } from './runtime.js';
 
 /** What DCSC reports for configure-to-order systems, whose price depends on the configuration. */
@@ -427,15 +432,58 @@ export async function subTabRecommendations(rt: Runtime, args: {
   return { productCode: code, count: recommendations.length, recommendations };
 }
 
-export async function featureSpecs(rt: Runtime, args: {
-  session?: string | undefined; ctoCode?: string | undefined; codes: string[]; solutionMode?: string | undefined;
-}) {
-  const session = args.session ? rt.sessions.get(args.session) : undefined;
-  const cto = args.ctoCode?.trim() || productCodeOf(rt, args.session);
-  if (!cto) throw new Error('Provide either ctoCode or an active session.');
-  const raw = await fetchUpstreamFeatureDetails(rt.http, await recommendationCtx(rt, args.session, args.solutionMode), cto, session?.id ?? args.session ?? 'anon', args.codes);
-  const specs = raw.map(summarizeFeatureSpec);
-  return { ctoCode: cto, count: specs.length, features: specs };
+/** Supply and lifecycle of parts of a configuration. The first call loads every part it offers, which DCSC answers in one request. */
+export async function featureSpecs(rt: Runtime, session: ConfigSession, codes: string[]): Promise<Map<string, FeatureSpecSummary>> {
+  const { locale, solution, product } = session;
+  const load = async (wanted: string[]) => {
+    const details = await fetchUpstreamFeatureDetails(rt.http, rt.newCtx({ locale, solution }), product.code, session.id, wanted);
+    if (details.length === 0) throw new Error(`DCSC returned no part details for ${product.code}.`);
+    const found = new Map(details.map(detail => [detail.code, summarizeFeatureSpec(detail)]));
+    return wanted.map(code => [code, found.get(code)] as const);
+  };
+  const key = JSON.stringify([locale, solution.solutionMode, product.code]);
+  const known = await rt.featureSpecCache.get(key, async () => new Map(await load([...session.index.byCode.keys()])))
+    .catch((err: unknown) => {
+      logger().warn({ productCode: product.code, err: errorMessage(err) }, 'Loading supply for a whole product failed; asking per part');
+      return new Map<string, FeatureSpecSummary | undefined>();
+    });
+  const unknown = [...new Set(codes)].filter(code => !known.has(code));
+  if (unknown.length > 0) for (const [code, spec] of await load(unknown)) known.set(code, spec);
+  return new Map(codes.flatMap(code => {
+    const spec = known.get(code);
+    return spec ? [[code, spec] as const] : [];
+  }));
+}
+
+/** Loads supply while the agent decides what to look at. A failure surfaces on the first real lookup. */
+export function preloadFeatureSpecs(rt: Runtime, session: ConfigSession): void {
+  void featureSpecs(rt, session, []);
+}
+
+export interface OfferElsewhere {
+  solutionMode: string;
+  section: string;
+  code: string;
+  desc: string;
+}
+
+const OFFERS_PER_MODE = 2;
+
+/** Looks for parts this configuration lacks in the other solution modes that sell the same product. */
+export async function findInOtherModes(rt: Runtime, session: ConfigSession, queries: string[]): Promise<Map<string, OfferElsewhere[]>> {
+  if (session.mode !== 'cto' || queries.length === 0) return new Map();
+  const found = new Map<string, OfferElsewhere[]>(queries.map(query => [query, []]));
+  const ctx = rt.newCtx({ locale: session.locale, solution: session.solution });
+  const code = session.product.code;
+  const modes = ((await modesContaining(rt, ctx, [code])).get(code.toUpperCase()) ?? []).filter(mode => mode !== session.solution.solutionMode);
+  const indexes = await Promise.all(modes.map(async solutionMode => ({ solutionMode,
+    index: buildIndex(await launchTree(rt, code, await rt.resolveSolution(ctx, solutionMode), ctx)) })));
+  for (const query of queries) for (const { solutionMode, index } of indexes) {
+    const match = searchFeatures(index, { query, limit: OFFERS_PER_MODE });
+    if (match.matchedAllTerms) found.get(query)!.push(...match.items.map(item =>
+      ({ solutionMode, section: item.section, code: item.code, desc: shortDesc(item.description) })));
+  }
+  return found;
 }
 
 export async function smartRecommendations(rt: Runtime, args: {

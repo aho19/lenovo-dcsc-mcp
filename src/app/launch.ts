@@ -63,19 +63,8 @@ interface LaunchOptions {
   ctx: RequestCtx;
   label?: string | undefined;
   workspaceId?: string | undefined;
-}
-
-/**
- * Control-flow marker for "priming was deliberately not attempted".
- *
- * Distinguishes a preconfigured model with nothing to derive from a real
- * priming failure, so the latter still gets logged as a warning.
- */
-class SkipPriming extends Error {
-  constructor() {
-    super('priming skipped: no configurable sections');
-    this.name = 'SkipPriming';
-  }
+  /** Leave DCSC's recalculation to settleConfigurations. Until it has run, price and selections may still change. */
+  postponeRecalculation?: boolean | undefined;
 }
 
 /**
@@ -107,6 +96,18 @@ export async function modesContaining(rt: Runtime, ctx: RequestCtx, codes: strin
   return out;
 }
 
+function launchTreeKey(ctx: RequestCtx, solution: SolutionContext, productCode: string): string {
+  return JSON.stringify([ctx.locale, solution.solutionMode, productCode]);
+}
+
+/** What DCSC offers for a product in a solution mode, without opening a session. */
+export function launchTree(rt: Runtime, productCode: string, solution: SolutionContext, ctx: RequestCtx): Promise<RawConfiguration> {
+  return rt.launchTrees.get(launchTreeKey(ctx, solution, productCode), async () => (await rt.http.send({
+    endpoint: 'cto_launch', method: 'POST', path: launchPath('cto', productCode), query: launchQuery(solution.solutionMode),
+    body: { kind: 'json', value: {} }, responseKind: 'json', timeoutClass: 'interactive', ctx: { ...ctx, solution },
+  })).raw as RawConfiguration);
+}
+
 /**
  * Launches a configuration and opens a session within a workspace.
  */
@@ -128,7 +129,8 @@ export async function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<C
   const { productCode, mode, solution, ctx } = opts;
   const path = launchPath(mode, productCode);
 
-  const send = (scope?: 'SW' | 'HW') => rt.http.send({
+  const known = mode === 'cto' ? rt.launchTrees.peek(launchTreeKey(ctx, solution, productCode)) : undefined;
+  const send = async (scope?: 'SW' | 'HW'): Promise<{ raw: unknown }> => known ? { raw: structuredClone(await known) } : rt.http.send({
     endpoint: `${mode}_launch`,
     method: 'POST',
     path,
@@ -167,63 +169,78 @@ export async function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<C
   }
 
   const configurationId = newConfigurationId(ctx.locale.country);
-  const reduceMode = hardwareModeFamily(mode);
-  let reduced = reduceConfiguration(raw, configurationId, reduceMode, solution.solutionMode);
-
-  // A preconfigured model comes back with no sections at all — there is
-  // nothing to derive, and posting a section-less body is a guaranteed
-  // HTTP 400 "Failed to read request" that also feeds the breaker's failure
-  // window. Skipping it is not a degraded path; it is the correct one.
-  const sectionCount = (raw.tabs ?? []).reduce(
-    (n, t) => n + (t?.subTabs ?? []).reduce((m, st) => m + (st?.sections?.length ?? 0), 0),
-    0,
-  );
-
+  // A preconfigured model comes back with no sections at all, and posting a section-less body is a guaranteed
+  // HTTP 400 that also feeds the breaker's failure window.
+  const isConfigurable = (raw.tabs ?? []).some(tab => (tab?.subTabs ?? []).some(subTab => (subTab?.sections?.length ?? 0) > 0));
+  const canPostpone = opts.postponeRecalculation === true && mode === 'cto';
   let primed = false;
-  try {
-    if (sectionCount === 0) {
-      logger().debug(
-        { productCode, mode },
-        'No configurable sections; skipping priming autoDerive',
-      );
-      throw new SkipPriming();
-    }
-    const derived = await autoDerive(rt, reduced, {
-      ctx,
-      solution,
-      mode,
-      validationMode: 'guided',
-    });
+  if (isConfigurable && canPostpone) raw = { ...raw, awaitsRecalculation: true };
+  else if (isConfigurable) {
+    const derived = await recalculateLaunch(rt, { raw, configurationId, mode, solution, ctx });
     if (derived) {
       raw = {
         ...withSoftwareTab(software ? { ...derived, needLaunchSwTab: raw['needLaunchSwTab'], swTabIsAfter: raw['swTabIsAfter'] } : derived),
         hipoDerivedItems: derived.hipoDerivedItems ?? raw.hipoDerivedItems,
         hipoServiceCtoServices: derived.hipoServiceCtoServices ?? raw.hipoServiceCtoServices,
       };
-      reduced = reduceConfiguration(raw, configurationId, reduceMode, solution.solutionMode);
       primed = true;
-    }
-  } catch (err) {
-    if (!(err instanceof SkipPriming)) {
-      logger().warn(
-        { productCode, mode, err: errorMessage(err) },
-        'Priming autoDerive failed; session is read-only until it succeeds',
-      );
     }
   }
 
   return {
     primed,
-    configurable: sectionCount > 0,
+    configurable: isConfigurable,
     locale: ctx.locale,
     solution,
     mode,
     raw,
     configurationId,
-    reduced,
+    reduced: reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode),
     workspaceId: opts.workspaceId,
     ...(opts.label !== undefined ? { label: opts.label } : {}),
   };
+}
+
+/** DCSC's recalculation of a fresh launch; undefined when it fails, which leaves the launch usable as it is. */
+async function recalculateLaunch(rt: Runtime, launched: {
+  raw: RawConfiguration; configurationId: string; mode: ConfigMode; solution: SolutionContext; ctx: RequestCtx;
+}): Promise<RawConfiguration | undefined> {
+  const { raw, configurationId, mode, solution, ctx } = launched;
+  try {
+    const reduced = reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode);
+    return await autoDerive(rt, reduced, { ctx, solution, mode, validationMode: 'guided' });
+  } catch (err) {
+    logger().warn({ productCode: raw.sliceCtoCode, mode, err: errorMessage(err) },
+      'Recalculating the launched configuration failed; it stays as launched until a change succeeds');
+    return undefined;
+  }
+}
+
+/** Finishes the recalculations postponed at launch for the workspace of a handle. The revision does not change. */
+export async function settleConfigurations(rt: Runtime, handle: string): Promise<void> {
+  const waiting = [...rt.sessions.getWorkspace(handle)?.configurations.values() ?? []].filter(session => session.raw.awaitsRecalculation);
+  await Promise.all(waiting.map(session => {
+    const running = rt.recalculations.get(session.id) ?? settle(rt, session).finally(() => rt.recalculations.delete(session.id));
+    rt.recalculations.set(session.id, running);
+    return running;
+  }));
+}
+
+/** Asks DCSC outside the transaction, because an open transaction blocks launches in every other workspace. */
+async function settle(rt: Runtime, session: ConfigSession): Promise<void> {
+  const { awaitsRecalculation: _done, ...launched } = session.raw;
+  const { id, configurationId, mode, solution, locale } = session;
+  const derived = await recalculateLaunch(rt, { raw: launched, configurationId, mode, solution, ctx: rt.newCtx({ locale, solution }) });
+  // A request cut off by shutdown is not DCSC's answer; the next start asks again.
+  if (!derived && rt.isClosing) return;
+  await rt.sessions.transact(id, { history: 'settle' }, (workspace, draft) => {
+    if (!draft?.raw.awaitsRecalculation) return;
+    draft.raw = derived ? { ...derived, quantity: launched.quantity ?? 1,
+      hipoDerivedItems: derived.hipoDerivedItems ?? launched.hipoDerivedItems,
+      hipoServiceCtoServices: derived.hipoServiceCtoServices ?? launched.hipoServiceCtoServices } : launched;
+    draft.primed = derived !== undefined;
+    rebuildDerived(draft, workspace);
+  });
 }
 
 export async function autoDerive(rt: Runtime, reduced: ReducedConfiguration,

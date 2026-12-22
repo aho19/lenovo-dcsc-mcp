@@ -1,10 +1,13 @@
 import type { ConfigMode } from '../config/constants.js';
 import type { ConfigSession, WorkspaceSession } from '../model/session.js';
 import type { StandaloneSoftwareState } from '../domain/standalone.js';
-import { launch, loadUnconfigured, modesContaining } from './launch.js';
+import { preloadFeatureSpecs } from './catalog.js';
+import { launch, loadUnconfigured, modesContaining, settleConfigurations } from './launch.js';
 import { launchReferenceSolution } from './importExport.js';
 import { launchServices, launchSoftware } from './standalone.js';
 import type { ImportResult } from './serviceHelpers.js';
+import { logger } from '../http/trace.js';
+import { errorMessage } from '../util/coerce.js';
 import type { Runtime } from './runtime.js';
 
 export const HARDWARE_LAUNCH_MODES = ['cto', 'lfo', 'lfo-as-cto', 'lfo-add-options'] as const satisfies readonly ConfigMode[];
@@ -82,8 +85,11 @@ export async function launchEntry(rt: Runtime, input: LaunchEntryInput): Promise
     ctx,
     workspaceId: input.session,
     expectedRevision: input.expectedRevision,
+    postponeRecalculation: true,
     ...(input.label !== undefined ? { label: input.label } : {}),
   });
+  settleConfigurations(rt, session.id).catch((err: unknown) => logger().warn({ err: errorMessage(err) }, 'The next call on this session recalculates it'));
+  if (session.mode === 'cto') preloadFeatureSpecs(rt, session);
   return {
     kind: 'configuration',
     session,

@@ -92,12 +92,12 @@ describe('durable native action history', () => {
     expect(store.getWorkspace('ws_history_failure')).toBeUndefined();
   });
 
-  it('rejects a history writer during restoration before invoking the callback', async () => {
+  it.each(['restore', 'settle'] as const)('rejects a history writer during %s before invoking the callback', async (history) => {
     const store = new SessionStore();
     const session = store.create(input());
     const callback = vi.fn();
-    await expect(store.transact(session.id, { history: 'restore', actionHistory: action }, callback))
-      .rejects.toThrow('History restoration cannot append action history');
+    await expect(store.transact(session.id, { history, actionHistory: action }, callback))
+      .rejects.toThrow('Only recorded changes can append action history');
     expect(callback).not.toHaveBeenCalled();
   });
 });

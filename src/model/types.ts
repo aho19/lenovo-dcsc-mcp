@@ -117,6 +117,8 @@ export interface RawConfiguration {
   removedParts?: unknown[] | null;
   replacedParts?: unknown[] | null;
   expressModeAvailable?: boolean | null;
+  /** Set locally: DCSC has not recalculated this launch yet. Any DCSC reply replaces the configuration and so clears it. */
+  awaitsRecalculation?: true;
   [key: string]: unknown;
 }
 

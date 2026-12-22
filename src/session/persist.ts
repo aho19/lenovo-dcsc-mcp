@@ -647,7 +647,7 @@ function removeFileIfPresent(path: string): void {
 }
 
 /** Writes a temporary file and renames it over the target; durable also syncs the file first. */
-function writeFileAtomic(
+export function writeFileAtomic(
   path: string,
   data: string | Buffer,
   { durable = true }: { durable?: boolean } = {},

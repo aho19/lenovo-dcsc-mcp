@@ -185,7 +185,7 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
             label: s.label?.slice(0, 128), product: s.product.code,
             description: s.product.description.slice(0, 60),
             revision: service.sessions.getWorkspace(s.workspaceId)?.revision,
-            totalPrice: s.raw.totalPrice ?? null, currency: s.locale.currency,
+            ...(s.raw.awaitsRecalculation ? {} : { totalPrice: s.raw.totalPrice ?? null }), currency: s.locale.currency,
             updatedAt: new Date(s.lastAccessAt).toISOString() }));
         const standalone = service.sessions.listWorkspaces()
           .filter(ws => ws.configurations.size === 0 && (!args.session || ws.id === args.session))

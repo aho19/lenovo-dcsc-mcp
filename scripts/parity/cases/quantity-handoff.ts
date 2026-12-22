@@ -108,6 +108,7 @@ function launchCase(): ParityCase {
       h.compare('website-matches-captured-launch', facts(LAUNCH_FIXTURE), facts(web));
       await h.step('mcp', async () => {
         const launched = await h.mcp.call('dcsc_launch', { productCode: SERVER, mode: 'cto', solutionMode: 'General Purpose' });
+        await h.mcp.call('dcsc_workspace_get', { session: launched['session'] });
         const saved = h.mcp.persistedWorkspaces().find(entry => entry['id'] === launched['workspace'])!;
         const raw = object(object(rows(saved['configurations'])[0])['raw']);
         h.compare('launch-differential', { ...facts(web), totalPrice: web['totalPrice'] }, { ...facts(raw), totalPrice: raw['totalPrice'] });

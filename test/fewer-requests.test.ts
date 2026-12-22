@@ -1,0 +1,142 @@
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { AsyncTtlCache, CATALOG_TTL_MS } from '../src/app/runtime.js';
+import { ConfigSchema } from '../src/config/schema.js';
+import { MetadataCache } from '../src/files/metadataCache.js';
+import { DcscService } from '../src/mcp/service.js';
+import { registerTools } from '../src/mcp/tools.js';
+import type { RawConfiguration } from '../src/model/types.js';
+
+type Obj = Record<string, unknown>;
+type Handler = (args: Obj) => Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
+
+const services: DcscService[] = [];
+afterEach(async () => {
+  vi.useRealTimers();
+  await Promise.all(services.splice(0).map(service => service.close()));
+});
+
+const memory = { code: 'MEM1', description: '64GB RDIMM', unitPrice: 10, max: 32 };
+const fan = { code: 'FAN1', description: 'Performance fan', unitPrice: 5, max: 6 };
+const adapter = { code: 'BF3', description: 'BlueField B3220 adapter', unitPrice: 20, max: 4 };
+
+function tree(totalPrice: number, features: Obj[], selected: number): RawConfiguration {
+  return { id: 'node', code: 'NODE', sliceCtoCode: 'NODE', type: 'server', quantity: 1, totalPrice,
+    tabs: [{ title: 'Parts', subTabs: [{ title: 'Parts', sections: [{ name: 'PARTS', description: 'Parts', features,
+      results: [{ code: 'MEM1', quantity: selected }] }] }] }] } as unknown as RawConfiguration;
+}
+
+/** A product sold in two solution modes, only one of which offers the adapter, and which DCSC reprices after launch. */
+function setup(recalculate: () => Promise<RawConfiguration>) {
+  const service = new DcscService(ConfigSchema.parse({ files: { persistSessions: false }, logLevel: 'silent' }));
+  services.push(service);
+  const modes = ['General Purpose', 'HPC'];
+  vi.spyOn(service, 'solutionModes').mockResolvedValue(modes.map(mode => ({ mode })) as never);
+  vi.spyOn(service, 'resolveSolution').mockImplementation(async (_ctx, mode = modes[0]!) => ({ solutionMode: mode, masterSlices: ['X'] }));
+  vi.spyOn(service, 'catalog').mockResolvedValue({ tree: [], entries: [{ code: 'NODE' }], fetchedAt: 0 } as never);
+  const sent: string[] = [];
+  vi.spyOn(service.http, 'send').mockImplementation(async (request) => {
+    sent.push(request.path);
+    if (request.path.endsWith('/launch')) {
+      return { raw: tree(100, request.ctx.solution?.solutionMode === 'HPC' ? [memory, fan, adapter] : [memory, fan], 1) } as never;
+    }
+    if (request.path.endsWith('/autoDerive')) return { raw: { configurations: [await recalculate()] } } as never;
+    return { raw: [{ ctoCode: 'NODE', features: [{ code: 'MEM1' }] }] } as never;
+  });
+  const handlers = new Map<string, Handler>();
+  registerTools({ registerTool(name: string, _definition: unknown, callback: Handler) {
+    handlers.set(name, callback);
+    return { remove() {}, update() {} };
+  } } as unknown as McpServer, service);
+  const call = async (name: string, args: Obj) => {
+    const reply = await handlers.get(name)!(args);
+    expect(reply.isError, reply.content[0]!.text).not.toBe(true);
+    return JSON.parse(reply.content[0]!.text) as Obj;
+  };
+  const launch = () => call('dcsc_launch', { mode: 'cto', productCode: 'NODE' });
+  const count = (suffix: string) => sent.filter(path => path.endsWith(suffix)).length;
+  return { call, launch, count };
+}
+
+describe('recalculation after launch', () => {
+  it('answers the launch without a price, and every later call waits for the recalculated one', async () => {
+    const finish: Array<(raw: RawConfiguration) => void> = [];
+    const { call, launch, count } = setup(() => new Promise(resolve => { finish.push(resolve); }));
+    const launched = await launch();
+    expect(launched).not.toHaveProperty('totalPrice');
+    expect((await launch())['workspace']).not.toBe(launched['workspace']);
+    expect((await call('dcsc_session_list', { limit: 15, offset: 0 }))['sessions']).not.toContainEqual(expect.objectContaining({ totalPrice: 100 }));
+
+    const session = launched['session'] as string;
+    const reading = call('dcsc_configuration_get', { session, view: 'selections', filter: 'all', limit: 25, offset: 0 });
+    const isWaiting = await Promise.race([reading.then(() => false), new Promise(resolve => setTimeout(resolve, 50, true))]);
+    expect(isWaiting).toBe(true);
+    for (const resolve of finish) resolve(tree(250, [memory], 2));
+    expect(await reading).toMatchObject({ totalPrice: 250, options: { 'parts.parts': [{ code: 'MEM1', sel: 2 }] } });
+
+    const changed = await call('dcsc_configure', { session, expectedRevision: launched['revision'], salesQuantity: 3 });
+    expect(changed).toMatchObject({ totalPrice: 250, extendedPrice: 750, priceChange: 500 });
+    expect(count('/autoDerive')).toBe(2);
+  });
+
+  it('keeps the launch usable, and does not try again, when DCSC cannot recalculate it', async () => {
+    const { call, launch, count } = setup(() => Promise.reject(new Error('refused')));
+    const { session } = await launch();
+    expect(await call('dcsc_workspace_get', { session, view: 'summary' })).toMatchObject({ totalPrice: 100, primed: false });
+    expect(await call('dcsc_configuration_get', { session, view: 'summary' })).toMatchObject({ totalPrice: 100, warning: expect.stringContaining('may be wrong') });
+    expect(count('/autoDerive')).toBe(1);
+  });
+});
+
+describe('part lookups', () => {
+  const recalculated = async () => tree(100, [memory, fan], 1);
+
+  it('answers several searches at once and names the solution mode that has a missing part', async () => {
+    const { call, launch, count } = setup(recalculated);
+    const { session } = await launch();
+    const search = { session, view: 'options', filter: 'all', limit: 25, offset: 0, supply: true };
+    const found = await call('dcsc_configuration_get', { ...search, query: ['RDIMM', 'B3220', 'nowhere'] });
+    expect(found['results']).toMatchObject([
+      { query: 'RDIMM', total: 1, options: { 'parts.parts': [{ code: 'MEM1' }] } },
+      { query: 'B3220', total: 0, offeredIn: [{ solutionMode: 'HPC', code: 'BF3' }] },
+      { query: 'nowhere', total: 0, offeredIn: [] },
+    ]);
+    await call('dcsc_configuration_get', { ...search, query: 'fan' });
+    expect(count('/featureDetails')).toBe(1);
+
+    expect((await call('dcsc_configuration_get', { ...search, section: ['parts.parts', 'parts.typo'] }))['hint']).toContain('no section parts.typo');
+
+    await call('dcsc_launch', { mode: 'cto', productCode: 'NODE', solutionMode: 'HPC' });
+    expect(count('/launch')).toBe(2);
+  });
+});
+
+describe('metadata on disk', () => {
+  it('survives a restart for a day, and ignores a damaged file', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dcsc-metadata-'));
+    try {
+      const config = ConfigSchema.parse({ files: { persistSessions: true, sessionFile: join(root, 'sessions.json') } });
+      const load = vi.fn(async () => ({ entries: ['NODE'] }));
+      const read = () => new AsyncTtlCache<{ entries: string[] }>(CATALOG_TTL_MS, { name: 'catalog', files: new MetadataCache(config) }).get('US', load);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      expect(await read()).toEqual(await read());
+      expect(load).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(Date.now() + CATALOG_TTL_MS);
+      await read();
+      expect(load).toHaveBeenCalledTimes(2);
+
+      const [file] = readdirSync(join(root, 'metadata'));
+      writeFileSync(join(root, 'metadata', file!), '{"version":1');
+      expect(await read()).toEqual({ entries: ['NODE'] });
+      expect(load).toHaveBeenCalledTimes(3);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
