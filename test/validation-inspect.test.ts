@@ -158,10 +158,12 @@ describe('bounded validation result projection', () => {
       { severity: 'error', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKB Quantity is 0' },
       { severity: 'error', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKF Quantity is 0' },
       { severity: 'error', message: 'If 1x ##All PCIe Cards(REMOVETAG:GR_X8)## is selected, a riser is required: <br/>' },
+      { severity: 'error', configurationId: 'B', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKF Quantity is <= 2 and >= 1' },
     ]);
     expect(findings).toEqual([
       { severity: 'error', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKB Quantity is 0', similar: 1 },
       { severity: 'error', message: 'If 1x All PCIe Cards is selected, a riser is required:' },
+      { severity: 'error', configurationId: 'B', message: 'Variant Table B1-7D9C-RISER_W.2: when BLKF Quantity is <= 2 and >= 1' },
       { severity: 'warning', message: 'Efficiency mode' },
     ]);
   });

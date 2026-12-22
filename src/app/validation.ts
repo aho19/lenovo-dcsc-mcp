@@ -222,9 +222,9 @@ export type ValidationOutcome = ValidationReport & {
 
 function xmlExportOfSession(session: ConfigSession, workspace: WorkspaceSession | undefined, solution: SolutionContext,
   validationMode: ConfigSession['validationMode']) {
-  const placement = configurationPlacement(workspace, session);
+  const { nodes: _notSent, ...placement } = configurationPlacement(workspace, session) ?? {};
   return buildExportData({
-    ...(placement ? { placement } : {}),
+    ...(Object.keys(placement).length > 0 ? { placement } : {}),
     raw: session.raw,
     config: reduceConfiguration(session.raw, session.configurationId,
       hardwareModeFamily(session.mode), solution.solutionMode),

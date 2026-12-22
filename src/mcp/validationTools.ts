@@ -33,6 +33,7 @@ function messagePreview(value: unknown): Obj {
 }
 
 const WARNING_PREVIEW_CHARACTERS = 500;
+const MAX_PREVIEWED = 100;
 
 const SEVERITIES = ['error', 'warning'];
 const RULE_TABLE = /^Variant Table \S+?:/;
@@ -43,7 +44,7 @@ export function listFindings(messages: readonly LocalMessage[]): Obj[] {
   for (const severity of SEVERITIES) {
     for (const { sourcePath: _sourcePath, ...entry } of messages.filter(candidate => candidate.severity === severity)) {
       const finding: Obj = { ...entry, message: readableRuleText(entry.message) };
-      const key = RULE_TABLE.exec(entry.message)?.[0] ?? JSON.stringify(finding);
+      const key = JSON.stringify([finding['configurationId'], RULE_TABLE.exec(entry.message)?.[0] ?? finding]);
       const prior = findings.get(key);
       if (prior) prior['similar'] = Number(prior['similar'] ?? 0) + 1;
       else findings.set(key, finding);
@@ -75,7 +76,7 @@ export function projectValidationToolResult(full: Obj, options: { session: strin
       ...(clippedWarning?.truncated ? { warning: { total: [...String(warning)].length, inspect: inspect(['error', 'message']) } } : {}),
     },
   });
-  for (let previewed = Math.max(0, ...lists.map(([, list]) => list.length)); previewed >= 0; previewed--) {
+  for (let previewed = Math.min(MAX_PREVIEWED, Math.max(0, ...lists.map(([, list]) => list.length))); previewed >= 0; previewed--) {
     const compact = project(previewed, rest);
     if (jsonBytes(compact) <= PAGE_BYTE_BUDGET) return compact;
   }
