@@ -49,7 +49,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
         section: z.string().optional().describe('options: section id, name or title.'),
         filter: z.enum(['all', 'selected', 'selectable']).optional().default('all').describe('options: which options to list.'),
         codes: z.array(z.string()).min(1).max(10).optional().describe('features: option codes to detail.'),
-        upstream: z.boolean().optional().describe('features: also fetch supply status, lifecycle dates and prices from DCSC.'),
+        upstream: z.boolean().optional().describe('features: add supply status, lifecycle dates and prices.'),
         sinceRevision: z.number().int().optional().describe('explain: compare against this configuration revision.'),
         recommendation: z.enum(['subtab', 'summary', 'smart-lfo']).optional().default('subtab').describe('recommendations: which kind.'),
         country: z.string().optional().describe('recommendations smart-lfo: 2-letter country code.'),
@@ -190,7 +190,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Change a configuration',
       description:
-        'Applies option changes in one round trip and returns the diff, including changes DCSC made itself, and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
+        'Applies option changes in one round trip and returns the diff, including DCSC\'s own changes, and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
       inputSchema: {
         session: z.string(),
         changes: z
