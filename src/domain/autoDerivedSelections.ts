@@ -13,14 +13,6 @@ function configurationId(configuration: RawConfiguration): string {
   return String(configuration.id ?? configuration.configurationId ?? '');
 }
 
-function sections(configuration: RawConfiguration): Obj[] {
-  return [
-    ...objectItems(configuration.unSelectableCharacters),
-    ...objectItems(configuration.tabs).flatMap((tab) => objectItems(tab['subTabs']))
-      .flatMap((subTab) => objectItems(subTab['sections'])),
-  ];
-}
-
 /**
  * Applies the SPA's export projection for accepted FC auto-derived records.
  *
@@ -29,6 +21,9 @@ function sections(configuration: RawConfiguration): Obj[] {
  * marks the exact existing section result as derived before its next export.
  * Unknown, invalid, overridden, cross-configuration, and unmatched records are
  * retained but never used to invent a selection.
+ *
+ * Only unselectable sections are marked: autoDerive drops a selectable part sent
+ * as derived and, because the record says it was already added, never restores it.
  */
 export function projectAutoDerivedSelections(
   source: RawConfiguration,
@@ -37,7 +32,7 @@ export function projectAutoDerivedSelections(
   const configuration = structuredClone(source);
   const records = structuredClone(Array.isArray(recordsValue) ? recordsValue : []);
   const id = configurationId(configuration);
-  const availableSections = sections(configuration);
+  const unselectableSections = objectItems(configuration.unSelectableCharacters);
   const applied: AutoDerivedSelectionProjection['applied'] = [];
 
   for (const record of objectItems(records)) {
@@ -57,7 +52,7 @@ export function projectAutoDerivedSelections(
         featureObject['code'] !== code || featureObject['type'] !== 'hardware' ||
         typeof quantity !== 'number' || !Number.isSafeInteger(quantity) || quantity <= 0) continue;
 
-    const section = availableSections.find((candidate) => candidate['name'] === sectionName);
+    const section = unselectableSections.find((candidate) => candidate['name'] === sectionName);
     const result = objectItems(section?.['results']).find((candidate) => candidate['code'] === code);
     if (!result) continue;
     result['derived'] = true;

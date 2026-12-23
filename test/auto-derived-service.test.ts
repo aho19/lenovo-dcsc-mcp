@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { launchAll, settleConfigurations } from '../src/app/launch.js';
 import { ConfigSchema } from '../src/config/schema.js';
 import { buildExportData, reduceConfiguration } from '../src/domain/reduce.js';
 import { DcscService } from '../src/mcp/service.js';
@@ -101,4 +102,58 @@ it('retains authoritative auto-derived selections through configure, export, res
   workspace = service.sessions.getWorkspace(workspace.id)!;
   expect(a1mt(workspace.configurations.get(rack.id)!.raw)['derived']).toBe(true);
   expect(exportA1mt(workspace)['derived']).toBe(true);
+});
+
+it('sends a preconfigured model on its own, and keeps the records of the server beside it', async () => {
+  const service = new DcscService(ConfigSchema.parse({ files: { persistSessions: false }, logLevel: 'silent' }));
+  services.push(service);
+  const solution = { solutionMode: 'General Purpose', masterSlices: ['GP'] };
+  const node = (id: string) => ({ id, code: id, sliceCtoCode: id, type: 'server', quantity: 1, totalPrice: 100,
+    tabs: [{ title: 'Parts', type: 'hardware', subTabs: [{ title: 'Parts', sections: [
+      { name: 'MEMORY', features: [{ code: 'DIMM', description: 'DIMM', unitPrice: 5, max: 4 }], results: [] }] }] }] }) as RawConfiguration;
+  const open = (id: string, mode: 'cto' | 'lfo', workspaceId?: string) => service.sessions.create({ locale: service.locale, solution, mode,
+    raw: node(id), configurationId: id, reduced: reduceConfiguration(node(id), id), primed: true, ...(workspaceId ? { workspaceId } : {}) });
+  const server = open('server', 'cto');
+  const records = [{ derivePart: { targetWorkspaceId: 'server', featureCode: 'CORD' } }];
+  service.sessions.getWorkspace(server.workspaceId)!.serverState = { autoDerivedResults: records };
+  const model = open('model', 'lfo', server.workspaceId);
+  const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: { configurations: [node('model')], autoDerivedResults: [] } } as never);
+  await service.configure(model, [{ section: 'MEMORY', code: 'DIMM', quantity: 1 }], service.newCtx());
+  const { configurations } = (send.mock.calls[0]![0].body as unknown as { value: { configurations: Array<{ id: string }> } }).value;
+  expect(configurations.map(({ id }) => id)).toEqual(['model']);
+  expect(service.sessions.getWorkspace(server.workspaceId)!.serverState['autoDerivedResults']).toEqual(records);
+});
+
+it('keeps the parts DCSC added at launch when the user removes one of them', async () => {
+  const service = new DcscService(ConfigSchema.parse({ files: { persistSessions: false }, logLevel: 'silent' }));
+  services.push(service);
+  type Result = { code: string; quantity: number; derived?: boolean };
+  type Section = { name: string; results: Result[] };
+  const offered = { M2_SSD: 'DRIVE', POWER_CABLE: 'CORD' };
+  const node = (selected: Record<string, Result[]>) => ({ id: 'node', code: 'NODE', sliceCtoCode: 'NODE', type: 'server', quantity: 1, totalPrice: 100,
+    tabs: [{ title: 'Parts', type: 'hardware', subTabs: [{ title: 'Parts', sections: Object.entries(offered).map(([name, code]) => ({
+      name, features: [{ code, description: code, unitPrice: 5, max: 4 }], results: selected[name] ?? [] })) }] }] });
+  // As observed on DCSC: a part sent as derived is dropped, and an empty section is filled once per record.
+  vi.spyOn(service.http, 'send').mockImplementation(async ({ path, body }) => {
+    if (!path.endsWith('/autoDerive')) return { raw: node({}) } as never;
+    const request = (body as unknown as { value: { configurations: Array<{ id: string; sections: Section[] }>; autoDerivedResults: Obj[] } }).value;
+    const { id, sections } = request.configurations[0]!;
+    const records = [...request.autoDerivedResults];
+    const selected = Object.fromEntries(Object.entries(offered).map(([name, code]) => {
+      const kept = (sections.find(section => section.name === name)?.results ?? []).filter(result => !result.derived);
+      if (kept.length > 0 || records.some(({ derivePart }) => (derivePart as Obj)['featureCode'] === code)) return [name, kept];
+      records.push({ derivePartType: 'FC', appliedConfigurations: [id], feature: { code, type: 'hardware' },
+        derivePart: { targetWorkspaceId: id, targetSectionName: name, featureCode: code, quantity: 2 } });
+      return [name, [{ code, quantity: 2 }]];
+    }));
+    return { raw: { configurations: [{ ...node(selected), id }], autoDerivedResults: records } } as never;
+  });
+
+  const [launched] = await launchAll(service, ['NODE'], { mode: 'cto', postponeRecalculation: true,
+    solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, ctx: service.newCtx() });
+  await settleConfigurations(service, launched!.id);
+  const session = service.sessions.get(launched!.id)!;
+  expect([...session.index.selected]).toEqual([['DRIVE', 2], ['CORD', 2]]);
+  await service.configure(session, [{ section: 'M2_SSD', code: 'DRIVE', quantity: 0 }], service.newCtx());
+  expect([...service.sessions.get(session.id)!.index.selected]).toEqual([['CORD', 2]]);
 });

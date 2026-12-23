@@ -207,14 +207,17 @@ export async function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<C
   };
 }
 
+interface AutoDerivedRecords { autoDerivedResults?: unknown[] }
+
 /** DCSC's recalculation of a fresh launch; undefined when it fails, which leaves the launch usable as it is. */
 async function recalculateLaunch(rt: Runtime, launched: {
   raw: RawConfiguration; configurationId: string; mode: ConfigMode; solution: SolutionContext; ctx: RequestCtx;
+  autoDerived?: AutoDerivedRecords;
 }): Promise<RawConfiguration | undefined> {
-  const { raw, configurationId, mode, solution, ctx } = launched;
+  const { raw, configurationId, mode, solution, ctx, autoDerived } = launched;
   try {
     const reduced = reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode);
-    return await autoDerive(rt, reduced, { ctx, solution, mode, validationMode: 'guided' });
+    return await autoDerive(rt, reduced, { ctx, solution, mode, validationMode: 'guided', ...(autoDerived ? { autoDerived } : {}) });
   } catch (err) {
     logger().warn({ productCode: raw.sliceCtoCode, mode, err: errorMessage(err) },
       'Recalculating the launched configuration failed; it stays as launched until a change succeeds');
@@ -236,7 +239,8 @@ export async function settleConfigurations(rt: Runtime, handle: string): Promise
 async function settle(rt: Runtime, session: ConfigSession): Promise<void> {
   const { awaitsRecalculation: _done, ...launched } = session.raw;
   const { id, configurationId, mode, solution, locale } = session;
-  const derived = await recalculateLaunch(rt, { raw: launched, configurationId, mode, solution, ctx: rt.newCtx({ locale, solution }) });
+  const added: AutoDerivedRecords = {};
+  const derived = await recalculateLaunch(rt, { raw: launched, configurationId, mode, solution, ctx: rt.newCtx({ locale, solution }), autoDerived: added });
   // A request cut off by shutdown is not DCSC's answer; the next start asks again.
   if (!derived && rt.isClosing) return;
   await rt.sessions.transact(id, { history: 'settle' }, (workspace, draft) => {
@@ -245,6 +249,10 @@ async function settle(rt: Runtime, session: ConfigSession): Promise<void> {
       hipoDerivedItems: derived.hipoDerivedItems ?? launched.hipoDerivedItems,
       hipoServiceCtoServices: derived.hipoServiceCtoServices ?? launched.hipoServiceCtoServices } : launched;
     draft.primed = derived !== undefined;
+    // DCSC puts back a part the user removes unless the request says it was already added once.
+    if (added.autoDerivedResults) {
+      workspace.serverState.autoDerivedResults = [...workspace.serverState.autoDerivedResults as unknown[] ?? [], ...added.autoDerivedResults];
+    }
     rebuildDerived(draft, workspace);
   });
 }
@@ -260,6 +268,8 @@ export async function autoDerive(rt: Runtime, reduced: ReducedConfiguration,
     switchedFullModeToExpress?: boolean;
     sourceRaw?: RawConfiguration;
     workspace?: WorkspaceSession;
+    /** Receives the records of the parts DCSC added; the state of the workspace by default. */
+    autoDerived?: AutoDerivedRecords;
   },): Promise<RawConfiguration | undefined> {
   const family = hardwareEndpointFamily(opts.mode);
   const isLfo = family === 'lfos';
@@ -272,7 +282,7 @@ export async function autoDerive(rt: Runtime, reduced: ReducedConfiguration,
     rackBody = buildRackRecustomizeBody(rackContext, reduced.id);
     rackBody.configurations = (rackBody.configurations as ReducedConfiguration[])
       .map(config => config.id === reduced.id ? reduced : config);
-  } else if (opts.workspace && (storageComponent || configIdTargetCodes(opts.sourceRaw).length > 0 ||
+  } else if (!lfoHardware && opts.workspace && (storageComponent || configIdTargetCodes(opts.sourceRaw).length > 0 ||
     Array.isArray(opts.workspace.serverState.autoDerivedResults) && opts.workspace.serverState.autoDerivedResults.length > 0)) {
     rackBody = buildAutoDeriveRequest(opts.workspace, { validationMode: opts.validationMode,
       ...(opts.autoCorrect !== undefined ? { autoCorrect: opts.autoCorrect } : {}) });
@@ -303,8 +313,10 @@ export async function autoDerive(rt: Runtime, reduced: ReducedConfiguration,
     ctx: { ...opts.ctx, locale: opts.workspace?.locale ?? opts.ctx.locale, solution: opts.solution },
   });
   const metadata = res.raw as Record<string, unknown>;
-  if (opts.workspace && Array.isArray(metadata.autoDerivedResults)) {
-    opts.workspace.serverState.autoDerivedResults = structuredClone(metadata.autoDerivedResults);
+  const autoDerived = opts.autoDerived ?? opts.workspace?.serverState;
+  // A preconfigured model is sent without the records, so its reply lacks those of the other configurations.
+  if (autoDerived && !lfoHardware && Array.isArray(metadata.autoDerivedResults)) {
+    autoDerived.autoDerivedResults = structuredClone(metadata.autoDerivedResults);
   }
   if (storageComponent && opts.workspace && Array.isArray(metadata.configurations)) {
     const aliases = new Map([...storagePhysicalTemplateIds(opts.workspace)].filter(([id, template]) => id !== template));
