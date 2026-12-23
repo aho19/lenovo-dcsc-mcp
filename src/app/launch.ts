@@ -356,7 +356,17 @@ export async function configure(rt: Runtime, session: ConfigSession,
     actionHistory: updateHistoryFactory(session.configurationId),
   }, async (workspace, draft) => {
     if (!draft) throw new Error('A configuration handle is required.');
-    return configureDraft(rt, draft, changes, ctx, workspace, { solvesRules: true });
+    const isSoftware = ({ section }: { section: string }) => tabTypeOf(draft, section) === 'software';
+    const isMixed = changes.some(isSoftware) && !changes.every(isSoftware);
+    if (!isMixed || linkedGroup(workspace, draft.configurationId).linked) {
+      return configureDraft(rt, draft, changes, ctx, workspace, { solvesRules: true });
+    }
+    // DCSC derives software in an editing context of its own.
+    await configureDraft(rt, draft, changes.filter(change => !isSoftware(change)), ctx, workspace, { solvesRules: true });
+    await configureDraft(rt, draft, changes.filter(isSoftware), ctx, workspace, { solvesRules: true });
+    // One edit to the user, so undo takes one step back.
+    draft.intents.splice(-2, 2, { at: Date.now(), changes });
+    return draft;
   });
 }
 

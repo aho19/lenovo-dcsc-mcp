@@ -409,7 +409,9 @@ export async function launchServices(rt: Runtime, args: {
   if (existing && serviceState(existing, false) && !args.replace) {
     throw new Error(SERVICE_GRAPH_EXISTS);
   }
-  if (existing && (existing.configurations.size > 0 || existing.serverState[SOFTWARE_STATE])) throw new Error('Independent services require a separate service-only workspace.');
+  if (existing && (existing.configurations.size > 0 || existing.serverState[SOFTWARE_STATE])) {
+    throw new Error('Independent services need a workspace of their own: launch them without session. The support of a configured product is in its Services tab, in dcsc_configuration_get.');
+  }
   const { ctx, solution } = await contextFor(rt, existing, args.solutionMode);
   const state = await launchProductServices(rt.http, ctx, {
     productCode: args.productCode,

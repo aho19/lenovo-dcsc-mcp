@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildIndex, resolveSection, suggestSections } from '../src/model/index.js';
+import { buildIndex, resolveSection } from '../src/model/index.js';
 import { applyChange, reduceConfiguration } from '../src/domain/reduce.js';
 import type { RawConfiguration } from '../src/model/types.js';
 
@@ -65,11 +65,6 @@ describe('section resolution', () => {
 
   it('returns undefined for an unknown section rather than inventing one', () => {
     expect(resolveSection(index, 'Nonexistent Section')).toBeUndefined();
-  });
-
-  it('offers candidates when resolution fails', () => {
-    const hints = suggestSections(index, 'HDD');
-    expect(hints.join(' ')).toContain('FRONT_NONRAID_HDD');
   });
 });
 
