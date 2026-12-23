@@ -182,7 +182,7 @@ export interface SessionSummary {
   currency: string;
   country: string;
   quantity: number;
-  /** Price of one configured unit. Left out, like constraints, while DCSC still recalculates a launch. */
+  /** Price of one configured unit. Left out, like constraints, until DCSC has recalculated a launch. */
   totalPrice?: number | null;
   /** totalPrice x quantity — what the line actually costs. */
   extendedPrice?: number | null;
@@ -219,7 +219,7 @@ export function projectSummary(opts: {
     quantity,
     priceType: 'LIST',
     tabs: index.tabs,
-    ...(raw.awaitsRecalculation ? { note: 'DCSC is still pricing this launch. The next call that reads or changes it has the price.' } : {
+    ...(raw.awaitsRecalculation ? { note: 'DCSC prices a launch with the next call that changes it or reads more than its options.' } : {
       totalPrice,
       ...(quantity > 1 ? { extendedPrice: totalPrice === null ? null : round(totalPrice * quantity) } : {}),
       constraints: formatConstraints(projectConstraints(raw)),

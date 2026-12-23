@@ -677,8 +677,8 @@ export async function setExpressMode(rt: Runtime, session: ConfigSession, expres
   return rt.sessions.transact(session.id, { expectedRevision, remoteApplied: true,
     actionHistory: updateHistoryFactory(session.configurationId) }, async (workspace, draft) => {
     if (!draft) throw new Error('A configuration handle is required.');
-    if (!draft.reduced.expressModeAvailable) throw new Error('This configuration has no AI Express mode.');
     if (draft.reduced.showExpressMode === express) return draft;
+    if (!draft.reduced.expressModeAvailable) throw new Error('This configuration has no AI Express mode.');
     draft.raw = { ...draft.raw, showExpressMode: express };
     rebuildDerived(draft, workspace);
     return configureDraft(rt, draft, [], { ...ctx, locale: workspace.locale }, workspace, { switchedFullModeToExpress: express });
@@ -787,15 +787,21 @@ export async function closeSession(rt: Runtime, handle: string, expectedRevision
   });
 }
 
+const tabTypeOf = (session: ConfigSession, sectionReference: string): string | null | undefined => {
+  const section = resolveSection(session.index, sectionReference);
+  return section && session.raw.tabs?.find((tab) => tab.title === section.tab)?.type;
+};
+
+/** Whether DCSC answers these changes with a whole new configuration, which also completes a fresh launch. */
+export const recalculatesHardware = (session: ConfigSession, changes: ConfigIntent['changes']): boolean =>
+  changes.length > 0 && changes.every(({ section }) => !['software', 'UNCONFIGURED_TAB'].includes(tabTypeOf(session, section) ?? ''));
+
 /** Unconfigured selections are client-held, so they never go through DCSC derivation. */
 export async function applySelections(rt: Runtime, session: ConfigSession,
   changes: Array<{ section: string; code: string; quantity: number }>,
   ctx: RequestCtx,
   expectedWorkspaceRevision?: number,): Promise<{ unconfigured: boolean; session: ConfigSession }> {
-  const targetsUnconfigured = changes.map((change) => {
-    const section = resolveSection(session.index, change.section);
-    return section !== undefined && session.raw.tabs?.find((tab) => tab.title === section.tab)?.type === 'UNCONFIGURED_TAB';
-  });
+  const targetsUnconfigured = changes.map((change) => tabTypeOf(session, change.section) === 'UNCONFIGURED_TAB');
   if (targetsUnconfigured.some(Boolean)) {
     if (!targetsUnconfigured.every(Boolean)) {
       throw new Error('Send Unconfigured selections in a dcsc_configure call of their own, apart from hardware or software sections.');
