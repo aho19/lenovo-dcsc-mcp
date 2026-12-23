@@ -28,11 +28,13 @@ const adapter = { code: 'BF3', description: 'BlueField B3220 adapter', unitPrice
 function tree(totalPrice: number, features: Obj[], selected: number): RawConfiguration {
   return { id: 'node', code: 'NODE', sliceCtoCode: 'NODE', type: 'server', quantity: 1, totalPrice,
     tabs: [{ title: 'Parts', subTabs: [{ title: 'Parts', sections: [{ name: 'PARTS', description: 'Parts', features,
-      results: [{ code: 'MEM1', quantity: selected }] }] }] }] } as unknown as RawConfiguration;
+      results: [{ code: 'MEM1', quantity: selected }] }] }] },
+    { title: 'Software', type: 'software', subTabs: [{ title: 'OS', sections: [{ name: 'OS', description: 'OS',
+      features: [{ code: 'OS1', description: 'Linux', unitPrice: 1, max: 4 }], results: [{ code: 'OS1', quantity: 1 }] }] }] }] } as unknown as RawConfiguration;
 }
 
 /** A product sold in two solution modes, only one of which offers the adapter, and which DCSC reprices after launch. */
-function setup(recalculate: () => Promise<RawConfiguration>) {
+function setup(recalculate: () => Promise<RawConfiguration>, offered: Obj[] = [memory, fan]) {
   const service = new DcscService(ConfigSchema.parse({ files: { persistSessions: false }, logLevel: 'silent' }));
   services.push(service);
   const modes = ['General Purpose', 'HPC'];
@@ -43,7 +45,7 @@ function setup(recalculate: () => Promise<RawConfiguration>) {
   vi.spyOn(service.http, 'send').mockImplementation(async (request) => {
     sent.push(request.path);
     if (request.path.endsWith('/launch')) {
-      return { raw: tree(100, request.ctx.solution?.solutionMode === 'HPC' ? [memory, fan, adapter] : [memory, fan], 1) } as never;
+      return { raw: tree(100, request.ctx.solution?.solutionMode === 'HPC' ? [...offered, adapter] : offered, 1) } as never;
     }
     if (request.path.endsWith('/autoDerive')) return { raw: { configurations: [await recalculate()] } } as never;
     return { raw: [{ ctoCode: 'NODE', features: [{ code: 'MEM1' }] }] } as never;
@@ -64,7 +66,7 @@ function setup(recalculate: () => Promise<RawConfiguration>) {
 }
 
 describe('recalculation after launch', () => {
-  it('answers the launch without a price, and every later call waits for the recalculated one', async () => {
+  it('answers the launch without a price, and recalculates it once, for the first call that needs the price', async () => {
     const finish: Array<(raw: RawConfiguration) => void> = [];
     const { call, launch, count } = setup(() => new Promise(resolve => { finish.push(resolve); }));
     const launched = await launch();
@@ -81,7 +83,38 @@ describe('recalculation after launch', () => {
 
     const changed = await call('dcsc_configure', { session, expectedRevision: launched['revision'], salesQuantity: 3 });
     expect(changed).toMatchObject({ totalPrice: 250, extendedPrice: 750, priceChange: 500 });
-    expect(count('/autoDerive')).toBe(2);
+    expect(count('/autoDerive')).toBe(1);
+  });
+
+  it('lets the first change stand in for the recalculation of the launch', async () => {
+    const { call, launch, count } = setup(async () => tree(250, [memory], 2));
+    const { session } = await launch();
+    await call('dcsc_configuration_get', { session, view: 'options', query: 'RDIMM', filter: 'all', limit: 25, offset: 0 });
+    expect(count('/autoDerive')).toBe(0);
+
+    const changed = await call('dcsc_configure', { session, changes: [{ section: 'parts.parts', code: 'MEM1', quantity: 2 }] });
+    expect(changed).toMatchObject({ totalPrice: 250, applied: true });
+    expect(changed).not.toHaveProperty('priceChange');
+    expect(await call('dcsc_configuration_get', { session, view: 'summary' })).toMatchObject({ totalPrice: 250 });
+    expect(count('/autoDerive')).toBe(1);
+  });
+
+  it.each([
+    ['a quantity', { salesQuantity: 3 }, 1],
+    ['a software part', { changes: [{ section: 'OS', code: 'OS1', quantity: 2 }] }, 2],
+    ['a part to remove that DCSC has yet to add', { changes: [{ section: 'parts.parts', code: 'FAN1', quantity: 0 }] }, 2],
+  ])('recalculates the launch before a first change of %s', async (_what, change, derives) => {
+    const { call, launch, count } = setup(async () => tree(250, [memory, fan], 2));
+    const { session } = await launch();
+    expect(await call('dcsc_configure', { session, ...change })).toMatchObject({ totalPrice: 250, priceChange: expect.any(Number) });
+    expect(count('/autoDerive')).toBe(derives);
+  });
+
+  it('refuses more lookups than a launch reply can hold before it opens anything', async () => {
+    const { service, handlers } = setup(async () => tree(250, [memory], 2));
+    const refused = await handlers.get('dcsc_launch')!({ mode: 'cto', productCode: Array(3).fill('NODE'), find: Array(6).fill('RDIMM') });
+    expect(refused.isError).toBe(true);
+    expect(service.sessions.listWorkspaces()).toHaveLength(0);
   });
 
   it('opens several products in one workspace, or none when one fails', async () => {
@@ -129,6 +162,41 @@ describe('part lookups', () => {
 
     await call('dcsc_launch', { mode: 'cto', productCode: 'NODE', solutionMode: 'HPC' });
     expect(count('/launch')).toBe(2);
+  });
+});
+
+describe('part lookups with a launch', () => {
+  it('finds the parts of every launched product in the launch reply', async () => {
+    const { call, count } = setup(async () => tree(100, [memory, fan], 1));
+    const parts = [{ query: 'RDIMM', options: { 'parts.parts': [{ code: 'MEM1' }] } }, { query: 'B3220', offeredIn: [{ solutionMode: 'HPC' }] }];
+    const find = ['RDIMM', 'B3220'];
+    expect(await call('dcsc_launch', { mode: 'cto', productCode: 'NODE', find })).toMatchObject({ results: parts });
+    expect(await call('dcsc_launch', { mode: 'cto', productCode: ['NODE', 'NODE'], find })).toMatchObject({ configurations: [{ results: parts }, { results: parts }] });
+
+    const launched = await call('dcsc_launch', { mode: 'cto', productCode: Array(8).fill('NODE'), find: find.map(part => `${part} `.repeat(30)) });
+    expect(launched).toMatchObject({ workspace: expect.any(String), note: expect.stringContaining('dcsc_configuration_get') });
+    expect(launched['configurations']).toHaveLength(8);
+    expect(count('/autoDerive')).toBe(0);
+  });
+
+  it('keeps the parts of eight long lookups in one launch reply', async () => {
+    const dimms = Array.from({ length: 60 }, (_, index) => ({ ...memory, code: `MEM${index}` }));
+    const { call } = setup(async () => tree(100, dimms, 1), dimms);
+    const find = Array.from({ length: 8 }, (_, index) => `64GB RDIMM ${'x'.repeat(40)}${index}`);
+    const { results } = await call('dcsc_launch', { mode: 'cto', productCode: 'NODE', find });
+    expect(results).toHaveLength(find.length);
+  });
+
+  it('does not claim that no mode has a part that AI Express mode hides', async () => {
+    const { service, call, launch } = setup(async () => tree(100, [memory], 1));
+    const { session } = await launch();
+    service.sessions.get(session as string)!.reduced.showExpressMode = true;
+    const found = await call('dcsc_configuration_get', { session, view: 'options', query: 'H200', filter: 'all', limit: 25, offset: 0 });
+    expect(found['hint']).toContain('expressMode false');
+    expect(found['hint']).not.toContain('no mode has it');
+
+    service.sessions.get(session as string)!.reduced.showExpressMode = false;
+    expect(await call('dcsc_configure', { session, expressMode: false })).toMatchObject({ expressMode: false });
   });
 });
 

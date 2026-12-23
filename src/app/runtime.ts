@@ -73,7 +73,7 @@ export class Runtime {
   readonly mipCatalogCache = new Map<string, Cached<unknown>>();
   readonly referencesCache = new AsyncTtlCache<unknown>(CATALOG_TTL_MS);
 
-  /** Recalculations still running after a launch, by configuration handle. */
+  /** Postponed launch recalculations in progress, by configuration handle. */
   readonly recalculations = new Map<string, Promise<void>>();
   /** Supply and lifecycle by product, then by part code; undefined marks a part DCSC returned nothing for. */
   readonly featureSpecCache = new AsyncTtlCache<Map<string, FeatureSpecSummary | undefined>>(SUPPLY_TTL_MS);
