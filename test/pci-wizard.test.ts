@@ -4,6 +4,7 @@ import { ConfigSchema } from '../src/config/schema.js';
 import { DcscService } from '../src/mcp/service.js';
 import { acceptPciWizardValidation, pciWizardOptions, pciWizardSections, pciWizardWireFields, stagePciWizardChange, withPciWizardOption } from '../src/domain/pciWizard.js';
 import { buildExportConfiguration, reduceConfiguration } from '../src/domain/reduce.js';
+import { registerWizardTools } from '../src/mcp/wizardTools.js';
 import type { RawConfiguration } from '../src/model/types.js';
 
 type Obj = Record<string, unknown>;
@@ -60,6 +61,7 @@ it('rejects invalid choices, ambiguous validation and native warnings', () => {
     { ...change, rowId: '4', slotCodes: ['C3R3', 'C3R7'] }]) {
     expect(() => stagePciWizardChange(fixture.before, invalid)).toThrow();
   }
+  expect(() => stagePciWizardChange(fixture.before, { ...change, rowId: '0', slotCodes: ['C3R3'] })).toThrow(/^Row 0 takes only.*row 0: C62D;.*row 4: C3R3, C3R7/);
   const staged = stagePciWizardChange(fixture.before, change);
   expect(() => acceptPciWizardValidation(staged.option, { ...fixture.validationResponse, massage: 'Invalid slot' })).toThrow(/Invalid slot/);
   expect(() => acceptPciWizardValidation(staged.option, { ...fixture.validationResponse, code: '2.1' })).toThrow(/rejected/);
@@ -129,6 +131,38 @@ it('rejects generic riser edits before HTTP and does not publish a wizard edit w
     .rejects.toMatchObject({ localNotCommitted: true, remoteApplied: true });
   expect(session.raw).toEqual(before);
   service.sessions.setPersistenceWriter(async () => undefined);
+});
+
+it('names every riser choice in one reply, ready for dcsc_wizard_set', () => {
+  const { service, session } = setup();
+  const { available, options, parts } = service.inspectPciWizard(session.id);
+  expect(available).toBe(true);
+  expect(options[0]).toMatchObject({ optionId: edit.optionId, active: true });
+  expect(options[0]!.rows).toMatchObject([
+    { rowId: '0', enabled: true, adapter: 'BK1H', adapterType: expect.any(String), slots: [{ code: 'C62D', slot: '5', selected: true }] },
+    { rowId: '1', slots: [{ code: 'C3R4', slot: '3A' }] },
+    { rowId: '2', enabled: false, slots: [{ code: 'C3R9', slot: '1' }] },
+    { rowId: '3', slots: [{ code: 'C4U8', slot: '2A' }] },
+    { rowId: '4', slots: [{ code: 'C3R3', section: 'REAR_SLOT4' }, { code: 'C3R7', section: 'REAR_SLOT4' }] },
+  ]);
+  expect(parts['C3R7']).toEqual({ desc: 'ThinkSystem SR650/a V4 x16 Rear Riser Slot 4 (up to 500W)', price: 149.5 });
+});
+
+it('pages the riser choices of a product with more options than one reply holds', async () => {
+  const { service, session } = setup();
+  let read!: (args: Obj) => Promise<{ content: Array<{ text: string }> }>;
+  registerWizardTools({ registerTool(name: string, _definition: unknown, callback: typeof read) {
+    if (name === 'dcsc_wizard_get') read = callback;
+  } } as never, service);
+  const choices = async (args: Obj = {}) => JSON.parse((await read({ session: session.id, wizard: 'pci', path: [], offset: 0, limit: 20, ...args })).content[0]!.text) as Obj;
+  expect(await choices()).toMatchObject({ available: true, options: [{ optionId: edit.optionId }] });
+  await service.sessions.transact(session.id, {}, async (_workspace, draft) => {
+    const wizard = draft!.raw['pciWizard'] as { pciWizardOptions: Obj[] };
+    wizard.pciWizardOptions = Array.from({ length: 20 }, (_, index) => ({ ...structuredClone(wizard.pciWizardOptions[0]!), configId: `option ${index}`, activate: index === 0 }));
+  });
+  const { items, revision } = await choices() as { items: Obj[]; revision: number };
+  expect(items).toContainEqual(expect.objectContaining({ key: 'options', next: expect.anything() }));
+  expect(await choices({ path: ['options', '19'], expectedRevision: revision })).toMatchObject({ items: expect.arrayContaining([{ key: 'optionId', value: 'option 19' }]) });
 });
 
 it('applies authoritative linked derivation to both members when editing a non-root member', async () => {

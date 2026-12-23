@@ -39,6 +39,25 @@ export function pciWizardOptions(raw: RawConfiguration): Obj[] {
   });
 }
 
+/** What a riser choice needs: each option's rows and slot codes, with every part named once. */
+export function pciWizardChoices(raw: RawConfiguration) {
+  const parts: Record<string, { desc: unknown; price: unknown }> = {};
+  const options = pciWizardOptions(raw).map(option => ({
+    optionId: option['configId'], active: option['activate'] === true, price: option['solutionPrice'], note: option['marketingMessage'],
+    rows: rows(option['adapterSlots']).map(row => ({
+      rowId: row['lineNumber'], enabled: row['defaultChecked'],
+      ...(row['required'] === true ? { required: true } : {}),
+      ...(row['adapterCode'] ? { adapter: row['adapterCode'], adapterType: row['adapterCharacterDescription'] } : {}),
+      slots: rows(row['slots']).map(slot => {
+        parts[String(slot['code'])] = { desc: slot['description'],
+          price: slot['noCharge'] === true ? 0 : slot['priceNotAvailable'] === true ? 'priceNotAvailable' : slot['unitPrice'] };
+        return { code: slot['code'], slot: slot['physicalSlot'], section: slot['characterName'], ...(slot['selected'] === true ? { selected: true } : {}) };
+      }),
+    })),
+  }));
+  return { available: options.length > 0, options, parts };
+}
+
 function optionPrice(option: Obj): number | string {
   const selected = rows(option['adapterSlots']).filter(row => row['defaultChecked'] === true)
     .flatMap(row => rows(row['slots']).filter(slot => slot['selected'] === true));
@@ -77,7 +96,9 @@ export function stagePciWizardChange(raw: RawConfiguration, change: PciWizardCha
       const slots = rows(row['slots']);
       if (codes.length === 0 || new Set(codes).size !== codes.length ||
         codes.some(code => slots.filter(slot => slot['code'] === code).length !== 1)) {
-        throw new Error('Choose unique slot codes offered by this PCI row.');
+        const offers = rows(option['adapterSlots']).map(({ lineNumber, slots: offered }) =>
+          `row ${String(lineNumber)}: ${rows(offered).map(slot => String(slot['code'])).join(', ')}`);
+        throw new Error(`Row ${change.rowId} takes only its own slot codes, each once. ${offers.join('; ')}.`);
       }
       const selected = slots.filter(slot => codes.includes(String(slot['code'])));
       if (new Set(selected.map(slot => slot['characterName'])).size !== selected.length) {
