@@ -357,6 +357,9 @@ const DISCOVERY_ACTIONS: Record<Exclude<CategoryKind, 'detail' | 'services'>, Di
   staticFeatures: 'staticFeatures',
 };
 
+/** "Servers" > "Rack Server". DCSC answers a product list request for anything deeper with HTTP 500. */
+const SUB_CATEGORY_DEPTH = 2;
+
 export async function categoryInfo(rt: Runtime, args: CategoryArgs): Promise<unknown> {
   const { path, offset, limit, ...query } = args;
   const paging = { path, offset, limit };
@@ -372,7 +375,13 @@ export async function categoryInfo(rt: Runtime, args: CategoryArgs): Promise<unk
     };
     return boundedRaw('dcsc_category', { ...query, ...(limit !== undefined ? { limit } : {}) }, trimmed, paging);
   }
-  if (args.kind === 'conditions' || args.kind === 'products') requireArg(args.categoryId, 'categoryId', args.kind);
+  if (args.kind === 'conditions' || args.kind === 'products') {
+    const [, ...categoryPath] = requireArg(args.categoryId, 'categoryId', args.kind).split('@');
+    if (args.kind === 'products' && categoryPath.length > SUB_CATEGORY_DEPTH) {
+      throw new Error(`products lists a sub-category, and ${args.categoryId} is one product family. ` +
+        `For its products call dcsc_search with kind "tree" and categoryPath ${JSON.stringify(categoryPath)}.`);
+    }
+  }
   if (args.kind === 'productFunctions' || args.kind === 'displayOrders' || args.kind === 'staticFeatures') requireArg(args.ctoCode, 'ctoCode', args.kind);
   if (args.kind === 'staticFeatures') requireArg(args.tab, 'tab', args.kind);
   const params: Record<string, unknown> = {
