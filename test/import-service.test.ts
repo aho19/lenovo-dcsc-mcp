@@ -3,6 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { inspectXconfigSource } from '../src/domain/importFile.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../src/config/schema.js';
+import { MAX_IMPORT_FILE_BYTES } from '../src/domain/uploadLimit.js';
 import { DcscService } from '../src/mcp/service.js';
 import type { ProductServiceState, StandaloneSoftwareState } from '../src/domain/standalone.js';
 import { SessionPersistenceError } from '../src/http/persistenceError.js';
@@ -51,6 +52,15 @@ describe('atomic standalone import integration', () => {
     }));
     expect(result.standaloneKind).toBe('software');
     expect(service.sessions.getWorkspace(result.workspaceId)?.serverState.standaloneSoftwareState).toBeDefined();
+  });
+
+  it('rejects a file over the DCSC upload limit before HTTP', async () => {
+    const { service, ctx, send } = setup(fixture('software-qty3'));
+    const content = xml + ' '.repeat(MAX_IMPORT_FILE_BYTES + 1 - xml.length);
+    await expect(service.importConfig({ content, fileName: 'racks.xml', ctx })).rejects.toThrow(/racks\.xml is 10\.5 MB.*Nothing was sent/);
+    expect(send).not.toHaveBeenCalled();
+    await service.importConfig({ content: content.slice(0, -1), fileName: 'racks.xml', ctx });
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it('rejects incorrectly encoded or mislabeled workbooks before HTTP', async () => {

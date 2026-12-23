@@ -23,6 +23,7 @@ import {
   writeExportBundle,
   writeRecoveryArtifact,
 } from '../src/files/artifactStore.js';
+import { MAX_IMPORT_FILE_BYTES } from '../src/domain/uploadLimit.js';
 
 const temporaryRoots: string[] = [];
 
@@ -86,6 +87,20 @@ describe('writeExportBundle', () => {
     await expect(writeExportBundle(Readable.from([collision]), 'collision',
       testConfig(join(root, 'collision')))).rejects.toThrow(/duplicate output name/);
     expect(findFiles(join(root, 'collision'))).toEqual([]);
+  });
+
+  it('refuses an export whose XML DCSC could not import again', async () => {
+    const root = temporaryRoot();
+    const item = `<ProductLineItem><ProprietaryProductIdentifier>7DLZ-CTO2WW</ProprietaryProductIdentifier>${'x'.repeat(50_000)}</ProductLineItem>`;
+    const large = fileZip([{ name: 'racks.xml', content: `<CFXML>${item.repeat(230)}</CFXML>`, compressed: true }]);
+    const limits = { maxCompressionRatio: 4000, maxUnzipBytes: 20_000_000 };
+    await expect(writeExportBundle(Readable.from([large]), 'large', testConfig(join(root, 'large'), limits)))
+      .rejects.toThrow(/11\.5 MB.*over 10\.5 MB.*7DLZCTO2WW: 230 line items.*at least 2 workspaces/);
+    expect(findFiles(join(root, 'large'))).toEqual([]);
+
+    const atLimit = fileZip([{ name: 'racks.xml', content: 'x'.repeat(MAX_IMPORT_FILE_BYTES), compressed: true }]);
+    await expect(writeExportBundle(Readable.from([atLimit]), 'limit', testConfig(join(root, 'limit'), limits)))
+      .resolves.toMatchObject({ members: [{ bytes: MAX_IMPORT_FILE_BYTES }] });
   });
 
   it('cleans up truncated archives and interrupted downloads', async () => {
