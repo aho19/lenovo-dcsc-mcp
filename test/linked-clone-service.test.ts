@@ -21,7 +21,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function setup(persist = false) {
+function setup(persist = false, autoCorrect = false) {
   const root = mkdtempSync(join(tmpdir(), 'dcsc-linked-clone-'));
   roots.push(root);
   const config = ConfigSchema.parse({ files: {
@@ -41,11 +41,11 @@ function setup(persist = false) {
   };
   const source = service.sessions.create({ locale: service.locale, solution, mode: 'cto', raw: sourceRaw,
     configurationId: 'server-1', reduced: reduceConfiguration(sourceRaw, 'server-1'), primed: true,
-    configurable: true });
+    configurable: true, autoCorrect });
   const cloneRaw = cloneConfigurationRaw(sourceRaw, 'server-1', 'server-2');
   const clone = service.sessions.create({ locale: service.locale, solution, mode: 'cto', raw: cloneRaw,
     configurationId: 'server-2', reduced: reduceConfiguration(cloneRaw, 'server-2'), primed: true,
-    configurable: true, workspaceId: source.workspaceId });
+    configurable: true, autoCorrect, workspaceId: source.workspaceId });
   const rackRaw: RawConfiguration = { id: 'rack-1', workspaceId: 'rack-1', code: '7D6DCTO1WW',
     sliceCtoCode: '7D6DCTO1WW', description: '42U Rack', name: 'Rack', type: 'rack', quantity: 1,
     totalPrice: 10, tabs: [] };
@@ -140,6 +140,27 @@ describe('linked Clone Multiple configuration edits', () => {
     expect(source.intents).toHaveLength(1);
     expect(clone.intents).toHaveLength(1);
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the corrections of the DCSC rule solver to every linked copy', async () => {
+    const { service, source, clone, sourceRaw } = setup(false, true);
+    const { calls, send } = installAcceptedEdit(service, sourceRaw);
+    const derive = send.getMockImplementation()!;
+    send.mockImplementation(async request => {
+      if (request.path === '/cto/hardware/autoFix/config') return { raw: [] } as never;
+      if (request.path !== '/cto/hardware/autoFix') return derive(request);
+      return { raw: { autoFixResult: 'FIX_SUCCESS', sections: [
+        { name: 'PROCESSOR', type: 'hardware', results: [{ code: 'BYW3', quantity: 2 }] },
+        { name: 'HSK', type: 'hardware', results: [{ code: 'HEATSINK', quantity: 2 }] }] } } as never;
+    });
+
+    await service.configure(clone, [{ section: 'PROCESSOR', code: 'BYW3', quantity: 2 }], service.newCtx());
+
+    const body = calls[0]!.body?.kind === 'json' ? calls[0]!.body.value as Obj : {};
+    const heatsinks = (body['configurations'] as Obj[]).filter(value => value['id'] !== 'rack-1').map(value =>
+      (value['sections'] as Obj[]).find(section => section['name'] === 'HSK')?.['results']);
+    expect(heatsinks).toEqual([[{ code: 'HEATSINK', quantity: 2 }], [{ code: 'HEATSINK', quantity: 2 }]]);
+    expect([selection(source), selection(clone)]).toEqual([2, 2]);
   });
 
   it('canonicalizes a clone-handle edit to the root editor while retaining caller CAS and result identity', async () => {

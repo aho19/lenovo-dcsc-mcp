@@ -8,6 +8,8 @@ import type { RawConfiguration } from './types.js';
 export interface ConfigIntent {
   at: number;
   changes: Array<{ section: string; code: string; quantity: number }>;
+  /** The parts came with an import, so Auto-Correct may replace those that no longer fit. */
+  imported?: true;
 }
 
 export interface ConfigSession {

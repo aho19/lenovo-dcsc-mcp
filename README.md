@@ -60,7 +60,7 @@ For maintainers: [current context](.docs/context.md), [review cleanup plan](.doc
 | Cluster / HPC-LeSI solution modes | Not offered anonymously (`/api/solution_modes` lists General Purpose and HPC and AI - Systems) |
 | Account saves and partner/bid pricing | Login-gated; out of scope (website-actions.md "Authenticated backlog") |
 
-The server registers **41 MCP tools**, each with complete MCP annotations and a
+The server registers **40 MCP tools**, each with complete MCP annotations and a
 bounded response size (8,000 bytes). Run `npm run check` (typecheck, lint, unit
 tests, offline contracts, build, stdio smoke) for local checks. Live API
 contracts and the browser-vs-MCP parity harness (`scripts/parity`) are separate
@@ -99,7 +99,7 @@ npx tsx scripts/mcp-smoke.ts
 
 For development, `npm run check` runs typecheck, lint, unit tests, offline contracts, build and the isolated stdio smoke check. [Contributing](CONTRIBUTING.md) explains live/headless verification and package checks.
 
-## Tools (41 Registered Tools)
+## Tools (40 Registered Tools)
 
 | Tool | Purpose |
 |---|---|
@@ -117,7 +117,6 @@ For development, `npm run check` runs typecheck, lint, unit tests, offline contr
 | `dcsc_configure` | Apply option changes, sales quantity, Guided/Expert mode, Auto-Correct and the AI Express / Full Mode switch. |
 | `dcsc_wizard_get` | Read the PCI or storage wizard options and current selection. |
 | `dcsc_wizard_set` | Select PCI or storage wizard options. |
-| `dcsc_auto_fix` | Resolve rule validation errors in hardware sections, as the website Auto-fix does. |
 | `dcsc_basket_browse` | Browse the standalone software catalog or loaded services options. |
 | `dcsc_basket_set` | Add, change or remove items in a standalone software, hardware or services basket. |
 | **Workspace, racks & floor** | |
@@ -492,7 +491,7 @@ tray in the MGX cabinet. It asserts on the exported CFXML itself — counting
 server's own report of what it exported.
 
 **`conformance.ts` checks transport coverage.** It inventories the current tool
-registry dynamically (41 tools currently) and asserts that every registered
+registry dynamically (40 tools currently) and asserts that every registered
 tool is exercised — the coverage gate fails if a tool is added without a check —
 and it covers what the happy path misses: the LFO endpoint family, batched
 changes, pagination, filters, stale-revision rejection, and the error surface

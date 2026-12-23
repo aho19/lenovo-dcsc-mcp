@@ -138,11 +138,24 @@ describe('configuration controls', () => {
     const result = await service.setConfigurationControls(session.id, { autoCorrect: false, expectedRevision: workspace.revision, ctx });
     expect(result).toMatchObject({ validationMode: 'guided', autoCorrect: false });
     expect(session.autoCorrect).toBe(false);
+    expect(send).not.toHaveBeenCalled();
     await service.configure(session, [{ section: 'MEMORY', code: 'DIMM', quantity: 1 }], ctx);
+    expect(send).toHaveBeenCalled();
     for (const [request] of send.mock.calls) {
       expect(request.query).toMatchObject({ guideMode: true });
       expect(request.body).toMatchObject({ value: { customizingFlags: { autoDerive: true, autoVariant: false } } });
     }
+  });
+
+  it('recalculates when Auto-Correct is switched on, and not when it already was', async () => {
+    const { service, session, ctx } = setup();
+    const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: { configurations: [raw()] } } as never);
+    await service.setConfigurationControls(session.id, { autoCorrect: true, ctx });
+    expect(send).not.toHaveBeenCalled();
+    await service.setConfigurationControls(session.id, { autoCorrect: false, ctx });
+    await service.setConfigurationControls(session.id, { autoCorrect: true, ctx });
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]![0].body).toMatchObject({ value: { customizingFlags: { autoVariant: true } } });
   });
 
   it('forces Auto-Correct off in Expert mode and rejects the conflicting combination before HTTP', async () => {

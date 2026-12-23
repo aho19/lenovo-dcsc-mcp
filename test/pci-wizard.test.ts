@@ -76,7 +76,10 @@ it('commits the authoritative four-slot derive result, and undo restores the two
   const initial = pciWizardWireFields(session.raw);
   await service.setPciWizard(session.id, edit, workspace.revision, service.newCtx());
   expect(send).toHaveBeenCalledTimes(2);
-  expect(results(pciWizardWireFields(session.raw)['pciWizardOption'] as Obj)).toHaveLength(4);
+  const slots = results(pciWizardWireFields(session.raw)['pciWizardOption'] as Obj);
+  expect(slots).toHaveLength(4);
+  expect(session.intents.at(-1)!.changes.map(({ section, code }) => [section, code]))
+    .toEqual([['REAR_SLOT5', 'C62D'], ['REAR_SLOT3', 'C3R4'], ['REAR_SLOT1', 'C3R9'], ['REAR_SLOT2', 'C4U8']]);
   await service.sessions.undoWorkspace(workspace.id, workspace.revision);
   expect(pciWizardWireFields(session.raw)).toEqual(initial);
 });

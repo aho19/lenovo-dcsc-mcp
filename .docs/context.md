@@ -16,7 +16,7 @@ Delivery rules are in [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../A
 
 Layers, top to bottom:
 
-- `src/mcp` - the MCP surface. `server.ts` starts the stdio server; `tools.ts` wires the 41 tools,
+- `src/mcp` - the MCP surface. `server.ts` starts the stdio server; `tools.ts` wires the 40 tools,
   registered by one module per website area (`*Tools.ts`: catalog, configuration, session, rack
   layout, fabric/power, manual cabling, power control, storage, standalone basket, import/export,
   VLH, validation, reconciliation, recovery, reference solutions, wizard). Handlers stay thin and

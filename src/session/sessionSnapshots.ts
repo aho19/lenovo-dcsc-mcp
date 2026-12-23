@@ -134,7 +134,7 @@ export function buildConfigSession(
     configurable: input.configurable ?? true,
     index: buildIndex(canonicalRaw),
     revision: 1,
-    intents: [],
+    intents: structuredClone(input.intents ?? []),
     snapshots: [],
     createdAt: now,
     lastAccessAt: now,

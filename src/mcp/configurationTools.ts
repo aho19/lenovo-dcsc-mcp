@@ -6,11 +6,12 @@ import {
   explainConfiguration,
 } from '../app/configurationView.js';
 import { featureSpecs, findInOtherModes, type OfferElsewhere, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
-import { applySelections } from '../app/launch.js';
+import { applySelections, isAutoCorrected } from '../app/launch.js';
 import { assertWorkspaceRevision, linkedGroup } from '../app/serviceHelpers.js';
 import { PAGE_BYTE_BUDGET, RESPONSE_BYTE_BUDGET } from '../config/constants.js';
 import { logger } from '../http/trace.js';
 import { errorMessage } from '../util/coerce.js';
+import { MEMORY_SECTION } from '../domain/autoCorrect.js';
 import type { FeatureSpecSummary } from '../domain/featureDetails.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
@@ -27,7 +28,7 @@ import {
 } from '../model/project.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import type { DcscService } from './service.js';
-import { requireSession, writeHeader } from './sessionTools.js';
+import { requireSession } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 
 const MAX_REPORTED_RULE_ERRORS = 5;
@@ -222,7 +223,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       title: 'Change a configuration',
       description:
-        'Applies option changes in one round trip and returns what DCSC refused, replaced or changed by itself (report autoChanges to the user), and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
+        'Applies option changes in one round trip and returns what DCSC refused, replaced or changed by itself (report autoChanges and replaced parts marked auto to the user), and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
       inputSchema: {
         session: z.string(),
         changes: z
@@ -256,6 +257,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           return unit === null ? null : Math.round(unit * (target.raw.quantity ?? 1) * 100) / 100;
         };
         const priceBefore = extendedPrice(session);
+        const { index: startIndex, raw: startRaw } = session;
 
         if (wantsControls) {
           await service.setConfigurationControls(session.id, {
@@ -271,14 +273,15 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           session = await service.setQuantity(session, args.salesQuantity, session.revision);
         }
         let diffResult: Record<string, unknown> = {};
-        if (changes.length > 0) {
+        const recalculates = changes.length > 0 || wantsControls || args.expressMode !== undefined;
+        if (recalculates) {
           const beforeIndex = session.index;
-          const beforeRaw = session.raw;
-          const applied = await applySelections(service, session, changes, ctx, args.expectedRevision);
-          const updated = applied.session;
-          session = updated;
+          if (changes.length > 0) {
+            session = (await applySelections(service, session, changes, ctx, args.expectedRevision)).session;
+          }
+          const updated = session;
           const diff = diffConfigurations({
-            beforeIndex, afterIndex: updated.index, beforeRaw, afterRaw: updated.raw,
+            beforeIndex: startIndex, afterIndex: updated.index, beforeRaw: startRaw, afterRaw: updated.raw,
             currency: updated.locale.currency, requested: new Set(changes.map((c) => c.code)),
           });
           const actualQuantity = (change: { section: string; code: string }): number => {
@@ -295,13 +298,18 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           const autoChanges = Object.fromEntries(Object.entries({
             added: diff.added.filter(isAuto), removed: diff.removed.filter(isAuto), quantityChanged: diff.quantityChanged.filter(isAuto),
           }).flatMap(([kind, parts]) => parts.length > 0 ? [[kind, parts.map(({ auto: _auto, ...part }) => part)]] : []));
-          const droppedPricedPart = changes.some((change) => change.quantity > 0) && diff.removed.some((part) =>
-            isAuto(part) && beforeIndex.byCode.get(part.code)?.some((feature) => feature.selectedQty > 0 && feature.unitPrice > 0));
+          const added = changes.filter((change) => change.quantity > 0);
+          const memory = beforeIndex.sections.find((section) => section.name === MEMORY_SECTION)?.id;
+          const choosesMemory = memory !== undefined && added.some((change) => resolveSection(beforeIndex, change.section)?.id === memory);
+          const droppedPricedPart = added.length > 0 && diff.removed.some((part) => isAuto(part) &&
+            beforeIndex.byCode.get(part.code)?.some((feature) => feature.selectedQty > 0 && feature.unitPrice > 0 &&
+              !(choosesMemory && feature.section === memory)));
           diffResult = {
-            applied: notApplied.length === 0 && touched,
+            ...(changes.length > 0 ? { applied: notApplied.length === 0 && touched } : {}),
             ...(notApplied.length > 0 ? {
               notApplied: notApplied.map((change) => ({ ...change, actual: actualQuantity(change) })),
-              note: 'DCSC rejected the changes in notApplied. Do not report them as configured.',
+              note: `DCSC rejected the changes in notApplied. Do not report them as configured.${isAutoCorrected(session) ?
+                ' Auto-Correct puts back parts the rules need: repeat the change with autoCorrect false to see which rule.' : ''}`,
             } : {}),
             ...(diff.replaced.length > 0 ? { replaced: diff.replaced } : {}),
             ...(Object.keys(autoChanges).length > 0 ? { autoChanges } : {}),
@@ -340,37 +348,5 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
         }
         return response;
       }, 'dcsc_configure failed'),
-  );
-
-  server.registerTool(
-    'dcsc_auto_fix',
-    {
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      title: 'Auto-fix rule errors',
-      description: 'Resolves rule validation errors for eligible hardware CTO sections, as the website Auto-fix button does.',
-      inputSchema: {
-        session: z.string(),
-        sections: z.array(z.string()).optional().describe('Section character names to fix, e.g. ["PROCESSOR"]. Defaults to all candidates.'),
-        expectedRevision,
-      },
-    },
-    async (args) =>
-      guard(async () => {
-        const target = requireSession(service, args.session);
-        assertWorkspaceRevision(service.sessions.getWorkspace(target.workspaceId)!, args.expectedRevision);
-        const report = await service.autoFix(args.session, {
-          sections: args.sections,
-          expectedRevision: target.revision,
-          ctx: service.newCtx(),
-        });
-        return {
-          ...writeHeader(service, args.session),
-          applied: report.result.applied,
-          sectionsChanged: report.result.sectionsChanged,
-          notices: report.result.notices,
-          message: report.result.message,
-          totalPrice: configurationListPrice(report.session.raw),
-        };
-      }, 'dcsc_auto_fix failed'),
   );
 }

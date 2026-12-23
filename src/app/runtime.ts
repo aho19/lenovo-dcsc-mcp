@@ -83,6 +83,9 @@ export class Runtime {
   /** The PCI tab of each server, by locale, solution mode and product. */
   readonly offeredAdapters: AsyncTtlCache<OfferedAdapter[]>;
 
+  /** Sections DCSC never auto-corrects, by product. */
+  readonly uncorrectedSections: AsyncTtlCache<string[]>;
+
   readonly #modes: AsyncTtlCache<SolutionModeInfo[]>;
   readonly #catalog: AsyncTtlCache<Catalog>;
   readonly #fabric: AsyncTtlCache<FabricOptions>;
@@ -96,6 +99,7 @@ export class Runtime {
     this.#modes = new AsyncTtlCache(CATALOG_TTL_MS, { name: `modes|${config.host}`, files });
     this.#catalog = new AsyncTtlCache(CATALOG_TTL_MS, { name: `catalog|${config.host}`, files });
     this.offeredAdapters = new AsyncTtlCache(CATALOG_TTL_MS, { name: `adapters|${config.host}`, files });
+    this.uncorrectedSections = new AsyncTtlCache(CATALOG_TTL_MS, { name: `uncorrected|${config.host}`, files });
     this.#fabric = new AsyncTtlCache(CATALOG_TTL_MS, { name: `fabric|${config.host}`, files });
     const persisted = loadSessions(this.sessions, config);
     this.sessions.setPersistenceWriter(createPersistenceWriter(config));

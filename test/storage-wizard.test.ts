@@ -26,7 +26,7 @@ it('matches native reverse RAID clearing with a populated RAID1 array and restor
   services.push(service);
   const raw = structuredClone(captured.before);
   const session = service.sessions.create({ raw, configurationId: String(raw.id), locale: service.locale,
-    solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, mode: 'cto', primed: true,
+    solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, mode: 'cto', primed: true, autoCorrect: false,
     reduced: reduceConfiguration(raw, String(raw.id)) });
   const workspace = service.sessions.getWorkspace(session.id)!;
   const compact = (sections: Obj[]) => sections.map(s => ({ name: s['name'],
@@ -52,7 +52,7 @@ function setup() {
   services.push(service);
   const raw = structuredClone(fixture.before);
   const session = service.sessions.create({ raw, configurationId: String(raw.id), locale: service.locale,
-    solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, mode: 'cto', primed: true,
+    solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, mode: 'cto', primed: true, autoCorrect: false,
     reduced: reduceConfiguration(raw, String(raw.id)) });
   return { service, session, workspace: service.sessions.getWorkspace(session.id)! };
 }
@@ -217,7 +217,7 @@ it('matches native reverse RAID switch from a configuration with no wizard optio
   services.push(service);
   const raw = structuredClone(fixture.afterRaidMode);
   const session = service.sessions.create({ raw, configurationId: String(raw.id), locale: service.locale,
-    solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, mode: 'cto', primed: true,
+    solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, mode: 'cto', primed: true, autoCorrect: false,
     reduced: reduceConfiguration(raw, String(raw.id)) });
   const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: { configurations: [fixture.afterReverseRaidMode] } } as never);
   await service.configure(session, [{ section: 'RAID_CONFIG', code: '5977', quantity: 1 }], service.newCtx());

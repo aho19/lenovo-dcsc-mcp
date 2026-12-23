@@ -1,11 +1,13 @@
 import {
   storageWizardOptions,
   storageWizardOption,
+  storageWizardParts,
   stageStorageWizardChange,
   type StorageWizardChange,
 } from '../domain/storageWizard.js';
 import {
   pciWizardOptions,
+  pciWizardParts,
   stagePciWizardChange,
   acceptPciWizardValidation,
   withPciWizardOption,
@@ -107,6 +109,7 @@ export async function setStorageWizard(rt: Runtime, handle: string, change: Stor
         : option?.['configId'] !== change.optionId || option?.['userSelected'] !== true) {
         throw new Error('Lenovo did not retain the explicit storage wizard selection; the local edit was not committed.');
       }
+      member.intents.at(-1)!.changes.push(...storageWizardParts(option));
     }
   });
   return inspectStorageWizard(rt, handle);
@@ -157,6 +160,7 @@ export async function setPciWizard(rt: Runtime, handle: string, edit: PciWizardE
       if (active.length !== 1 || active[0]!['configId'] !== edit.optionId) {
         throw new Error('Lenovo did not retain the selected PCI wizard option; the local edit was not committed.');
       }
+      member.intents.at(-1)!.changes.push(...pciWizardParts(active[0]!));
     }
   });
   return inspectPciWizard(rt, handle);

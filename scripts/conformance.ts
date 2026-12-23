@@ -1606,9 +1606,6 @@ async function main(): Promise<void> {
     const qSids = await track('dcsc_search', { kind: 'sids', categoryId: 'STG@Servers@Rack Server', offset: 0, limit: 5 });
     check('dcsc_search sids queries category SIDs', !qSids.isError, JSON.stringify(qSids.json).slice(0, 160));
 
-    const autoFix = await track('dcsc_auto_fix', { session: paritySession });
-    check('dcsc_auto_fix applies candidate derivations', !autoFix.isError, JSON.stringify(autoFix.json).slice(0, 160));
-
     const specCat = await track('dcsc_search', { kind: 'specialty', catalog: 'lvr', limit: 2 });
     check('dcsc_search specialty browses specialty inventory', !specCat.isError, JSON.stringify(specCat.json).slice(0, 160));
 

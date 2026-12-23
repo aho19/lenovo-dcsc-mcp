@@ -102,7 +102,7 @@ describe('atomic standalone import integration', () => {
     const { service, ctx } = setup(payload);
     const result = await service.importConfig({ content: xml, ctx });
     expect(result.sessions).toHaveLength(1);
-    expect(result.sessions[0]).toMatchObject({ mode: 'cto', raw: { quantity: 4 } });
+    expect(result.sessions[0]).toMatchObject({ mode: 'cto', raw: { quantity: 4 }, intents: [{ imported: true }] });
     expect(service.sessions.getWorkspace(result.workspaceId)?.serverState.standaloneSoftwareState).toBeDefined();
   });
 

@@ -7,7 +7,7 @@ import {
 import { hydrateUnconfiguredCatalog, preserveUnconfiguredSelections, stageUnconfiguredSelection } from '../domain/unconfigured.js';
 import { splitStoragePhysicalDerive } from '../domain/storagePhysicalDerive.js';
 import { hardwareModeFamily, hardwareEndpointFamily, usesCtoWire } from '../domain/modeFamily.js';
-import type { ConfigMode } from '../config/constants.js';
+import { SERVER_TYPES, type ConfigMode } from '../config/constants.js';
 import type { SolutionContext } from '../config/schema.js';
 import { applySoftwareDerivePatch, isSoftwareDerivePatch } from '../domain/softwareDerive.js';
 import { mergeLfoSoftwareTab } from '../domain/lfoWire.js';
@@ -25,6 +25,7 @@ import {
   configurationCloneDependency,
   storagePhysicalTemplateIds,
 } from '../domain/storagePreferences.js';
+import { fetchUncorrectedSections, solveRules, withoutLaunchMemory } from '../domain/autoCorrect.js';
 import { invalidateConnectionGraph } from '../domain/cabling.js';
 import { physicalIds, removeWorkspaceReferences } from '../domain/workspaceReferences.js';
 import { buildRackRecustomizeBody, parseRackRecustomizeResult } from '../domain/rackRecustomize.js';
@@ -33,10 +34,11 @@ import { projectAutoDerivedSelections } from '../domain/autoDerivedSelections.js
 import { buildLfoHardwareDeriveRequest } from '../domain/lfoWire.js';
 import { resolveSection } from '../model/index.js';
 import { type RequestCtx } from '../http/request.js';
+import { DcscThrottledError } from '../http/errors.js';
 import { logger } from '../http/trace.js';
 import type { RawConfiguration } from '../model/types.js';
 import { type CreateSessionInput } from '../session/SessionStore.js';
-import type { ConfigSession, WorkspaceSession } from '../model/session.js';
+import type { ConfigIntent, ConfigSession, WorkspaceSession } from '../model/session.js';
 import {
   addHistoryFactory,
   catalogCodeSet,
@@ -354,7 +356,7 @@ export async function configure(rt: Runtime, session: ConfigSession,
     actionHistory: updateHistoryFactory(session.configurationId),
   }, async (workspace, draft) => {
     if (!draft) throw new Error('A configuration handle is required.');
-    return configureDraft(rt, draft, changes, ctx, workspace);
+    return configureDraft(rt, draft, changes, ctx, workspace, { solvesRules: true });
   });
 }
 
@@ -404,24 +406,54 @@ export async function setUnconfigured(rt: Runtime, handle: string, changes: Arra
   return rt.sessions.get(handle)!;
 }
 
+export const isAutoCorrected = (session: ConfigSession): boolean =>
+  session.autoCorrect && session.mode === 'cto' && SERVER_TYPES.has(session.product.type);
+
+/** The website's Auto-Correct: DCSC's rule solver completes a change without touching the sections the user edited. */
+async function autoCorrect(rt: Runtime, session: ConfigSession, changed: ReducedConfiguration,
+  changes: ConfigIntent['changes'], ctx: RequestCtx): Promise<ReducedConfiguration> {
+  if (!isAutoCorrected(session)) return changed;
+  const intents = [...session.intents, { at: Date.now(), changes }];
+  const sections = withoutLaunchMemory(changed.sections, new Set(intents.flatMap(intent => intent.changes.map(change => change.code))));
+  const edits = intents.filter(intent => !intent.imported).flatMap(intent => intent.changes);
+  const editedSections = edits.flatMap(change => resolveSection(session.index, change.section)?.name ?? []);
+  try {
+    const uncorrected = await rt.uncorrectedSections.get(session.product.code,
+      () => fetchUncorrectedSections(rt.http, session.product.code, ctx));
+    const corrected = await solveRules(rt.http, ctx, { ...changed, sections }, [...new Set([...uncorrected, ...editedSections])]);
+    return { ...changed, sections: corrected ?? sections };
+  } catch (err) {
+    if (err instanceof DcscThrottledError) throw err;
+    throw new Error('Auto-Correct could not reach the DCSC rule solver, so nothing was changed. Repeat the call; if it fails again, ' +
+      'pass autoCorrect false to apply the change without corrections.', { cause: err });
+  }
+}
+
+interface ConfigureOptions {
+  /** Set for a change the user asked for; a change that must stay exactly as sent, such as a cable's parts, leaves it out. */
+  solvesRules?: boolean;
+  switchedFullModeToExpress?: boolean;
+}
+
 /** Operates only on a detached transaction draft; never acquires another lock. */
 export async function configureDraft(rt: Runtime, session: ConfigSession,
   changes: Array<{ section: string; code: string; quantity: number }>,
   ctx: RequestCtx,
   workspace?: WorkspaceSession,
-  switchedFullModeToExpress = false,): Promise<ConfigSession> {
+  { solvesRules = false, switchedFullModeToExpress = false }: ConfigureOptions = {},): Promise<ConfigSession> {
 const previousSelections = new Map(session.index.selected);
 if (workspace) await prepareConfigIdsDraft(rt, workspace, ctx);
 if (workspace) {
   const group = linkedGroup(workspace, session.configurationId);
-  if (group.linked) return configureLinkedDraft(rt, workspace, session, changes, ctx, group);
+  if (group.linked) return configureLinkedDraft(rt, workspace, session, changes, ctx, group, solvesRules);
 }
 // Client-held fabric fields: keep across autoDerive, but do not post them
 // in the derive body — DCSC rejects unknown/extra topology shapes (400).
 const preservedTopologies = session.reduced.selectedTopologies ?? {};
 const preservedRole = session.reduced.nodeRole ?? '';
 
-const { reduced: forDerive, softwareEdit } = prepareConfigurationChanges(session, changes);
+const { reduced, softwareEdit, hardwareEdit } = prepareConfigurationChanges(session, changes);
+const forDerive = solvesRules && hardwareEdit ? await autoCorrect(rt, session, reduced, changes, ctx) : reduced;
 
 const updated = await autoDerive(rt, forDerive, {
   ctx,
@@ -479,7 +511,8 @@ return session;
 
 /** Fan out the explicit updateConfigurationIds contract for GP and shared HPC node/chassis/switch/materialized-storage edits. */
 async function configureLinkedDraft(rt: Runtime, workspace: WorkspaceSession, initiating: ConfigSession,
-  changes: Array<{ section: string; code: string; quantity: number }>, ctx: RequestCtx, group: LinkedCloneGroup): Promise<ConfigSession> {
+  changes: Array<{ section: string; code: string; quantity: number }>, ctx: RequestCtx, group: LinkedCloneGroup,
+  solvesRules: boolean): Promise<ConfigSession> {
   const members = group.memberIds.map(id => [...workspace.configurations.values()].find(value => value.configurationId === id)!);
   const editor = members.find(member => member.configurationId === group.rootId)!;
   const hpcNodes = workspace.solution.solutionMode === 'HPC and AI - Systems' && members.every(member => member.raw.type === 'node');
@@ -511,6 +544,10 @@ async function configureLinkedDraft(rt: Runtime, workspace: WorkspaceSession, in
   const prepared = members.map(member => ({ member, ...prepareConfigurationChanges(member, changes) }));
   const softwareEdit = prepared[0]!.softwareEdit;
   if (prepared.some(value => value.softwareEdit !== softwareEdit)) throw new Error('Linked members disagree on the selected editing context.');
+  if (solvesRules && prepared[0]!.hardwareEdit) {
+    const { sections } = await autoCorrect(rt, initiating, prepared.find(({ member }) => member === initiating)!.reduced, changes, ctx);
+    for (const value of prepared) value.reduced = { ...value.reduced, sections: structuredClone(sections) };
+  }
   const body = buildAutoDeriveRequest(workspace, { validationMode: initiating.validationMode, autoCorrect: initiating.autoCorrect });
   body.customizingIds = [...group.memberIds];
   const byId = new Map(prepared.map(value => [value.member.configurationId, value.reduced]));
@@ -611,6 +648,9 @@ export async function setConfigurationControls(rt: Runtime, handle: string, opts
     if (mode === 'expert' && opts.autoCorrect === true) throw new Error('Auto-Correct cannot be enabled in Expert mode.');
     const autoCorrect = mode === 'expert' ? false : opts.autoCorrect
       ?? [...workspace.configurations.values()].every((session) => session.autoCorrect);
+    const turnsOnAutoCorrect = autoCorrect && [...workspace.configurations.values()].some((session) => !session.autoCorrect);
+    // Switching Auto-Correct off only affects later changes; the website sends nothing for it either.
+    const recalculates = mode !== workspace.validationMode || turnsOnAutoCorrect;
     workspace.validationMode = mode;
     for (const session of workspace.configurations.values()) {
       session.validationMode = mode;
@@ -618,7 +658,7 @@ export async function setConfigurationControls(rt: Runtime, handle: string, opts
     }
     const applied = new Set<string>();
     for (const session of workspace.configurations.values()) {
-      if (!session.configurable || applied.has(session.configurationId)) continue;
+      if (!recalculates || !session.configurable || applied.has(session.configurationId)) continue;
       const group = linkedGroup(workspace, session.configurationId);
       await configureDraft(rt, session, [], { ...opts.ctx, locale: workspace.locale }, workspace);
       transaction.remoteApplied = true;
@@ -641,7 +681,7 @@ export async function setExpressMode(rt: Runtime, session: ConfigSession, expres
     if (draft.reduced.showExpressMode === express) return draft;
     draft.raw = { ...draft.raw, showExpressMode: express };
     rebuildDerived(draft, workspace);
-    return configureDraft(rt, draft, [], { ...ctx, locale: workspace.locale }, workspace, express);
+    return configureDraft(rt, draft, [], { ...ctx, locale: workspace.locale }, workspace, { switchedFullModeToExpress: express });
   });
 }
 
