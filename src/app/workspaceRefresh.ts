@@ -12,6 +12,7 @@ import { refreshStoragePhysicalFeatures, splitStoragePhysicalDerive } from '../d
 import { hardwareModeFamily, usesCtoWire } from '../domain/modeFamily.js';
 import {
   buildAutoDeriveRequest,
+  buildPlacement,
   newConfigurationId,
   reduceConfiguration,
   type ReducedConfiguration,
@@ -51,7 +52,8 @@ import { buildIndex } from '../model/index.js';
 import { type RequestCtx } from '../http/request.js';
 import type { RawConfiguration } from '../model/types.js';
 import { stageConfiguration } from '../session/SessionStore.js';
-import type { WorkspaceSession } from '../model/session.js';
+import type { ConfigSession, WorkspaceSession } from '../model/session.js';
+import { type Obj, objectItems } from '../util/coerce.js';
 import {
   summariseRackArea,
   rebuildDerived,
@@ -422,6 +424,26 @@ export async function prepareConfigIdsDraft(rt: Runtime, ws: WorkspaceSession, c
     mipCatalog: catalog, cloneRoots });
   ws.rackArea = projected.rackData;
   ws.nonRackArea = projected.nonRackData;
+}
+
+/** The physical item a single-configuration payload is built on, with the configuration IDs DCSC requires on it. */
+export function configurationPlacement(ws: WorkspaceSession | undefined, session: ConfigSession): Obj | undefined {
+  if (!ws) return undefined;
+  const loose = ws.nonRackArea.find(item => item.id === session.configurationId);
+  if (loose) return loose;
+  const nested = findPhysicalItem([...ws.rackArea, ...ws.nonRackArea], session.configurationId);
+  if (!Array.isArray(nested?.configIdFeatures)) return undefined;
+  return { ...buildPlacement(session.configurationId, session.reduced.sliceCtoCode, session.raw.quantity ?? 1, session.reduced.slice),
+    configIdFeatures: nested.configIdFeatures };
+}
+
+function findPhysicalItem(items: Obj[], id: string): Obj | undefined {
+  for (const item of items) {
+    if (item.id === id) return item;
+    const found = findPhysicalItem([...objectItems(item.rackItems), ...objectItems(item.nodes)], id);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 export function refreshRackMetadata(ws: WorkspaceSession, refreshFeatures = false): void {

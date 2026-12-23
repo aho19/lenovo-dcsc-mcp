@@ -24,9 +24,11 @@ import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 
 /** Descriptions carry markup and boilerplate; list views get a short form. */
 export function shortDesc(text: string, max = 90): string {
-  const clean = text.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  const clean = text.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?[a-z][^>]*>/gi, '').replace(/\s+/g, ' ').trim();
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
+
+export const readableRuleText = (text: string): string => shortDesc(cleanRuleText(text), Infinity);
 
 function round(n: number): number {
   return Math.round(n * 100) / 100;
