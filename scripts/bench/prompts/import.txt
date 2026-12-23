@@ -1,0 +1,1 @@
+Open the Lenovo DCSC configuration in __IMPORT_FILE__ and change it: double the memory, replace the OCP network adapter with a dual-port 100GbE one, and keep everything else. Tell me the price before and after and what changed, check it has no errors, and export the new Excel and XML.

@@ -1,0 +1,1 @@
+I need an 8-GPU AI server from Lenovo DCSC with H200 or RTX PRO 6000 GPUs: 2 CPUs, at least 1TB RAM, 4x 3.84TB NVMe, and high-speed networking for the GPUs. Compare two suitable models on list price and power, configure both without rule errors, and recommend one.

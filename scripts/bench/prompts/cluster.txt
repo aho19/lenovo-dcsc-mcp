@@ -1,0 +1,1 @@
+Price a small virtualization cluster in Lenovo DCSC: 3x SR645 V3 with 2x 32-core AMD CPUs, 768GB RAM, 2x M.2 boot drives with RAID, 4x 3.84TB SSD, 2x dual-port 25GbE, Windows Server 2025 Datacenter licences for all cores, and 5-year 24x7 4-hour support. Give a price breakdown and the BOM.

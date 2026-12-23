@@ -1,0 +1,1 @@
+Using DCSC, build a small rack solution: one 42U rack, two SR650 V4 servers (two 24c CPUs, 8x 64GB each) placed in the rack, one Ethernet management switch, 2 PDUs, an Ethernet network between the servers and the switch with cabling, check power and rack weight, validate, then export the reports. Tell me the total list price and the files.

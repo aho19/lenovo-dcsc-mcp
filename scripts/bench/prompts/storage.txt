@@ -1,0 +1,1 @@
+In Lenovo DCSC, configure a shared storage array for a VMware cluster: about 50TB usable all-flash, dual controllers, 25GbE iSCSI host connectivity, 3-year next-business-day support. Tell me which model you picked and why, what is in it, the list price, and whether it validates.
