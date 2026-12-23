@@ -22,6 +22,8 @@ Every merge to `main` that passes CI publishes a new build to the `release` bran
 claude plugin marketplace update lenovo-dcsc && claude plugin update lenovo-dcsc@lenovo-dcsc
 ```
 
+The plugin also brings the [`dcsc-config-builds` skill](plugin/skills/dcsc-config-builds/SKILL.md): tips from real builds on finding, choosing, checking and exporting parts. Claude loads it by itself for DCSC work.
+
 See [docs/client-setup.md](docs/client-setup.md) for standalone MCP setup in Claude Code, Claude Desktop, and Codex.
 
 Not affiliated with or endorsed by Lenovo. Prices are DCSC list prices as returned by the public configurator.
