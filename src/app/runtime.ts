@@ -1,5 +1,6 @@
 import type { Config, Locale, SolutionContext } from '../config/schema.js';
 import { fetchCatalog, type Catalog } from '../domain/catalog.js';
+import type { OfferedAdapter } from '../domain/adapterOffers.js';
 import { fetchFabricOptions, type FabricOptions } from '../domain/fabric.js';
 import { fetchLocales, localeFromOption } from '../domain/locale.js';
 import { defaultExportTypes, type ExportFileType } from '../domain/reduce.js';
@@ -79,6 +80,9 @@ export class Runtime {
   /** Products opened only to look for a part, kept so that launching them next needs no second request. */
   readonly launchTrees = new AsyncTtlCache<RawConfiguration>(LAUNCH_TREE_TTL_MS);
 
+  /** The PCI tab of each server, by locale, solution mode and product. */
+  readonly offeredAdapters: AsyncTtlCache<OfferedAdapter[]>;
+
   readonly #modes: AsyncTtlCache<SolutionModeInfo[]>;
   readonly #catalog: AsyncTtlCache<Catalog>;
   readonly #fabric: AsyncTtlCache<FabricOptions>;
@@ -91,6 +95,7 @@ export class Runtime {
     const files = new MetadataCache(config);
     this.#modes = new AsyncTtlCache(CATALOG_TTL_MS, { name: `modes|${config.host}`, files });
     this.#catalog = new AsyncTtlCache(CATALOG_TTL_MS, { name: `catalog|${config.host}`, files });
+    this.offeredAdapters = new AsyncTtlCache(CATALOG_TTL_MS, { name: `adapters|${config.host}`, files });
     this.#fabric = new AsyncTtlCache(CATALOG_TTL_MS, { name: `fabric|${config.host}`, files });
     const persisted = loadSessions(this.sessions, config);
     this.sessions.setPersistenceWriter(createPersistenceWriter(config));
