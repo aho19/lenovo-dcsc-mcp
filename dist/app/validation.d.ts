@@ -1,27 +1,7 @@
-import { type AutoFixCandidate, type AutoFixResult } from '../domain/autoFix.js';
 import { type ValidationReport } from '../domain/validate.js';
 import { type VerifyMandatorySoftwareResult } from '../domain/mandatorySoftware.js';
 import { type RequestCtx } from '../http/request.js';
-import type { ConfigSession } from '../model/session.js';
 import type { Runtime } from './runtime.js';
-/**
- * Discovers candidate hardware sections eligible for auto-fix on a CTO configuration.
- */
-export declare function inspectAutoFix(rt: Runtime, handle: string, ctx?: RequestCtx): Promise<{
-    candidates: AutoFixCandidate[];
-}>;
-/**
- * Automatically resolves rule validation errors for eligible hardware CTO sections.
- * Runs as a transactional mutation with CAS optimistic concurrency.
- */
-export declare function autoFix(rt: Runtime, handle: string, opts?: {
-    sections?: string[] | undefined;
-    expectedRevision?: number | undefined;
-    ctx?: RequestCtx | undefined;
-}): Promise<{
-    session: ConfigSession;
-    result: AutoFixResult;
-}>;
 type ValidationScope = 'configuration' | 'workspace';
 export type ValidationOutcome = ValidationReport & {
     jobId: string;

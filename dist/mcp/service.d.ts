@@ -1,6 +1,6 @@
 import { downloadReferenceSolutionArtifact, referenceSolutions, launchReferenceSolution, customizeSid, importConfig, exportZip, summaryInsights, exportPowerReport, shareUrlFields } from '../app/importExport.js';
 import { modesContaining, launch, configure, loadUnconfigured, setUnconfigured, setConfigurationControls, setExpressMode, setQuantity, undo, closeSession } from '../app/launch.js';
-import { inspectAutoFix, autoFix, validate, validationJobs, diffSessions } from '../app/validation.js';
+import { validate, validationJobs, diffSessions } from '../app/validation.js';
 import { inspectStorageWizard, setStorageWizard, inspectPciWizard, setPciWizard, inspectWorkspacePowerControls, setPowerControls, placeStorageNetwork, openStorageController, openStorageSwitch, assignStorageNetwork, addStorageNetwork, editStorageNetwork, reconfigureStorageNetwork, setNetworkPreferences } from '../app/storage.js';
 import { assertTrustedWorkspace, proposeReconciliation, reconciliationProposal, acceptReconciliation } from '../app/reconciliation.js';
 import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, placeManyInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, setRackQuantity, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
@@ -28,8 +28,6 @@ export declare class DcscService extends Runtime {
     setQuantity(...args: AppArgs<typeof setQuantity>): ReturnType<typeof setQuantity>;
     undo(...args: AppArgs<typeof undo>): ReturnType<typeof undo>;
     closeSession(...args: AppArgs<typeof closeSession>): ReturnType<typeof closeSession>;
-    inspectAutoFix(...args: AppArgs<typeof inspectAutoFix>): ReturnType<typeof inspectAutoFix>;
-    autoFix(...args: AppArgs<typeof autoFix>): ReturnType<typeof autoFix>;
     validate(...args: AppArgs<typeof validate>): ReturnType<typeof validate>;
     validationJobs(...args: AppArgs<typeof validationJobs>): ReturnType<typeof validationJobs>;
     diffSessions(...args: AppArgs<typeof diffSessions>): ReturnType<typeof diffSessions>;

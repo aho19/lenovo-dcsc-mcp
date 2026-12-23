@@ -486,7 +486,7 @@ async function copyNodeIntoChassis(rt, handle, opts) {
             mode: source.mode, raw, configurationId,
             reduced: reduceConfiguration(raw, configurationId, hardwareModeFamily(source.mode), source.solution.solutionMode),
             validationMode: source.validationMode, autoCorrect: source.autoCorrect,
-            primed: source.primed, configurable: source.configurable, label: copyName });
+            primed: source.primed, configurable: source.configurable, intents: source.intents, label: copyName });
         copy.pricedAt = source.pricedAt;
         workspace.serverState.cloneDependency = {
             ...workspaceNetworkState(workspace).cloneDependency, [configurationId]: [configurationId],
@@ -764,7 +764,7 @@ export async function copyRackItem(rt, handle, opts) {
                 mode: template.mode, raw: childRaw, configurationId: childId,
                 reduced: reduceConfiguration(childRaw, childId, 'cto', template.solution.solutionMode),
                 validationMode: template.validationMode, autoCorrect: template.autoCorrect,
-                primed: template.primed, configurable: template.configurable, label: name });
+                primed: template.primed, configurable: template.configurable, intents: template.intents, label: name });
             child.pricedAt = template.pricedAt;
             nestedCopies.push(child);
             (childCloneIds[configurationId] ??= {})[id] = childId;
@@ -778,7 +778,7 @@ export async function copyRackItem(rt, handle, opts) {
             mode: source.mode, raw, configurationId,
             reduced: reduceConfiguration(raw, configurationId, 'cto', source.solution.solutionMode),
             validationMode: source.validationMode, autoCorrect: source.autoCorrect,
-            primed: source.primed, configurable: source.configurable, label: staged.copyName });
+            primed: source.primed, configurable: source.configurable, intents: source.intents, label: staged.copyName });
         copy.pricedAt = source.pricedAt;
         workspace.nonRackArea = staged.nonRackArea;
         workspace.serverState.cloneDependency = staged.cloneDependency;
@@ -838,7 +838,6 @@ export async function cloneConfiguration(rt, opts) {
             clone.raw = cloneConfigurationRaw(template.raw, template.configurationId, configurationId);
             clone.revision = 1;
             clone.snapshots = [];
-            clone.intents = [];
             clone.createdAt = Date.now();
             clone.label = opts.labelPrefix && template === source ? `${opts.labelPrefix} ${index + 2}`
                 : `${template.label ?? template.product.description} (copy ${index + 1})`;

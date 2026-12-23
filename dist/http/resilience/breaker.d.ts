@@ -9,11 +9,7 @@ export interface BreakerOptions {
     halfOpenSuccesses: number;
 }
 /**
- * One circuit breaker per host.
- *
- * The half-open probe is deliberately NOT the caller's real request: it is a
- * cheap known-good GET issued by the caller of `shouldProbe()`. Probing with a
- * user's expensive mutation would be both slow and risky.
+ * One circuit breaker per host. Half-open lets one waiting request at a time through as the probe.
  */
 export declare class CircuitBreaker {
     #private;
@@ -22,6 +18,8 @@ export declare class CircuitBreaker {
     get state(): BreakerState;
     /** Whether a request may proceed right now. */
     canPass(): boolean;
+    /** Whether DCSC still failed after a pause, so that waiting for the next one is no use. */
+    get stillFailing(): boolean;
     msUntilClose(now?: number): number;
     recordSuccess(now?: number): void;
     recordFailure(opts: {

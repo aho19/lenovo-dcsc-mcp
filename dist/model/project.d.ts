@@ -63,7 +63,7 @@ export interface SessionSummary {
     currency: string;
     country: string;
     quantity: number;
-    /** Price of one configured unit. Left out, like constraints, while DCSC still recalculates a launch. */
+    /** Price of one configured unit. Left out, like constraints, until DCSC has recalculated a launch. */
     totalPrice?: number | null;
     /** totalPrice x quantity — what the line actually costs. */
     extendedPrice?: number | null;

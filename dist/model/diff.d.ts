@@ -25,6 +25,11 @@ export interface Replacement {
     to: string;
     desc: string;
     section: string;
+    /** Set when the number of parts changed with the swap. */
+    fromQty?: number;
+    qty?: number;
+    /** True when DCSC made this swap itself rather than the caller asking. */
+    auto?: boolean;
 }
 export interface ConfigDiff {
     added: PartChange[];

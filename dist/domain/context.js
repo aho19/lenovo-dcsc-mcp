@@ -33,6 +33,9 @@ export async function fetchSolutionModes(http, ctx) {
         ...(m.systemFunctionList != null ? { websiteFunctions: m.systemFunctionList } : {}),
     }));
 }
+export function lacksNetworkDesign(mode) {
+    return mode.websiteFunctions?.['AutoConnection'] === false;
+}
 /** Picks the requested mode, or the first available, and builds the context. */
 export function toSolutionContext(modes, preferred) {
     let chosen;

@@ -1,136 +1,14 @@
-import { preserveUnconfiguredSelections } from '../domain/unconfigured.js';
-import { hardwareModeFamily, usesCtoWire } from '../domain/modeFamily.js';
-import { inspectAutoFixCandidates, buildAutoFixCurrentSelections, executeAutoFix, applyAutoFixSections, } from '../domain/autoFix.js';
+import { hardwareModeFamily } from '../domain/modeFamily.js';
 import { buildExportData, reduceConfiguration } from '../domain/reduce.js';
 import { collectLocalDiagnostics, summariseValidation } from '../domain/validate.js';
 import { readValidationJobs, runValidationJob, validationResultFromJob, isValidationJobStale, validationPayloadSha256, } from '../domain/validationJobs.js';
 import { diffConfigurations } from '../model/diff.js';
 import { projectJsonPage } from '../model/pagedJson.js';
 import { mandatoryVerifyConfig } from '../domain/mandatorySoftware.js';
-import { buildIndex } from '../model/index.js';
 import { projectConstraints } from '../model/project.js';
 import {} from '../http/request.js';
-import { SessionConflictError } from '../session/SessionStore.js';
-import { updateHistoryFactory } from './serviceHelpers.js';
-import { autoDerive } from './launch.js';
-import { configurationPlacement, refreshRackMetadata } from './workspaceRefresh.js';
+import { configurationPlacement } from './workspaceRefresh.js';
 import { assertTrustedWorkspace } from './reconciliation.js';
-/**
- * Discovers candidate hardware sections eligible for auto-fix on a CTO configuration.
- */
-export async function inspectAutoFix(rt, handle, ctx) {
-    const resolved = rt.sessions.resolveHandle(handle);
-    if (!resolved?.session) {
-        throw new Error('Auto-fix candidate inspection requires a configuration session handle.');
-    }
-    const session = resolved.session;
-    if (!usesCtoWire(session.mode)) {
-        return { candidates: [] };
-    }
-    const effectiveCtx = ctx ?? rt.newCtx({ locale: session.locale, solution: session.solution });
-    const candidates = await inspectAutoFixCandidates(rt.http, session.product.code, effectiveCtx);
-    return { candidates };
-}
-/**
- * Automatically resolves rule validation errors for eligible hardware CTO sections.
- * Runs as a transactional mutation with CAS optimistic concurrency.
- */
-export async function autoFix(rt, handle, opts = {}) {
-    const resolved = rt.sessions.resolveHandle(handle);
-    if (!resolved?.session) {
-        throw new Error('Auto-fix requires a configuration session handle.');
-    }
-    const target = resolved.session;
-    if (!usesCtoWire(target.mode)) {
-        throw new Error('Auto-fix is only supported for hardware CTO configurations.');
-    }
-    if (opts.expectedRevision !== undefined && target.revision !== opts.expectedRevision) {
-        throw new SessionConflictError(opts.expectedRevision, target.revision, 'configuration');
-    }
-    const effectiveCtx = opts.ctx ?? rt.newCtx({ locale: target.locale, solution: target.solution });
-    let requiredSections = opts.sections;
-    if (!requiredSections || requiredSections.length === 0) {
-        const candidates = await inspectAutoFixCandidates(rt.http, target.product.code, effectiveCtx);
-        requiredSections = candidates.map((c) => c.characterName);
-    }
-    if (requiredSections.length === 0) {
-        return {
-            session: target,
-            result: {
-                applied: false,
-                sectionsChanged: [],
-                notices: [],
-                errors: null,
-                message: 'No eligible auto-fix sections found for this configuration.',
-            },
-        };
-    }
-    let fixResult = {
-        applied: false,
-        sectionsChanged: [],
-        notices: [],
-        errors: null,
-        message: 'autoFix Failed',
-    };
-    const session = await rt.sessions.transact(target.id, {
-        expectedRevision: opts.expectedRevision,
-        remoteApplied: true,
-        actionHistory: updateHistoryFactory(target.configurationId),
-    }, async (workspace, draft) => {
-        if (!draft) {
-            throw new Error('Auto-fix requires a configuration session.');
-        }
-        const currentSelections = buildAutoFixCurrentSelections(draft.raw);
-        const response = await executeAutoFix(rt.http, draft.product.code, requiredSections, currentSelections, effectiveCtx, {
-            configurationId: draft.configurationId,
-            showExpressMode: draft.reduced.showExpressMode,
-            selectedTceAudience: draft.reduced.selectedTceAudience,
-        });
-        if (response.autoFixResult !== 'FIX_SUCCESS' || response.sections.length === 0) {
-            fixResult = {
-                applied: false,
-                sectionsChanged: [],
-                notices: response.notices ?? [],
-                errors: response.errors ?? null,
-                message: response.message ?? 'autoFix Failed',
-            };
-            return draft;
-        }
-        const merged = applyAutoFixSections(draft.raw, response.sections);
-        draft.raw = merged.configuration;
-        const reduced = reduceConfiguration(draft.raw, draft.configurationId, hardwareModeFamily(draft.mode), draft.solution.solutionMode);
-        const derived = await autoDerive(rt, reduced, {
-            ctx: effectiveCtx,
-            solution: draft.solution,
-            mode: draft.mode,
-            validationMode: draft.validationMode,
-            autoCorrect: draft.autoCorrect,
-            sourceRaw: draft.raw,
-            ...(workspace ? { workspace } : {}),
-        });
-        if (derived) {
-            draft.raw = {
-                ...preserveUnconfiguredSelections(draft.raw, derived),
-                quantity: draft.raw.quantity ?? derived.quantity ?? 1,
-                hipoDerivedItems: derived.hipoDerivedItems ?? draft.raw.hipoDerivedItems,
-                hipoServiceCtoServices: derived.hipoServiceCtoServices ?? draft.raw.hipoServiceCtoServices,
-            };
-            draft.index = buildIndex(draft.raw);
-            draft.reduced = reduceConfiguration(draft.raw, draft.configurationId, hardwareModeFamily(draft.mode), draft.solution.solutionMode);
-        }
-        if (workspace)
-            refreshRackMetadata(workspace, true);
-        fixResult = {
-            applied: true,
-            sectionsChanged: merged.sectionsChanged,
-            notices: response.notices ?? [],
-            errors: response.errors ?? null,
-            message: response.message ?? 'Auto-fix applied successfully.',
-        };
-        return draft;
-    });
-    return { session, result: fixResult };
-}
 function xmlExportOfSession(session, workspace, solution, validationMode) {
     const { nodes: _notSent, ...placement } = configurationPlacement(workspace, session) ?? {};
     return buildExportData({

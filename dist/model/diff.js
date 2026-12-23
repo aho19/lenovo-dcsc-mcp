@@ -73,6 +73,8 @@ export function diffConfigurations(opts) {
             to: incoming.code,
             desc: incoming.desc,
             section: opts.afterIndex.sectionById.get(section)?.title ?? section,
+            ...(gone.qty !== incoming.qty ? { fromQty: gone.qty, qty: incoming.qty } : {}),
+            ...(incoming.auto ? { auto: true } : {}),
         });
         if (gone.auto)
             autoChanges -= 1;

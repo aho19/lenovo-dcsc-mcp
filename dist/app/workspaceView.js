@@ -1,7 +1,6 @@
 import { projectSummary } from '../model/project.js';
 import { projectWorkspaceIntegrity, projectWorkspaceLayout, projectWorkspacePage, projectWorkspaceSummary, } from '../model/workspaceProjection.js';
 import { unplacedManagedStorageComponentIds } from '../domain/storagePreferences.js';
-import { assertWorkspaceRevision } from './serviceHelpers.js';
 import { basketView, presentBaskets } from './standalone.js';
 const TOOL = 'dcsc_workspace_get';
 export function requireConfigSession(rt, id) {
@@ -139,10 +138,5 @@ export function inspectBaskets(rt, request) {
             basket, next: { tool: TOOL, arguments: { session: workspace.id, view: 'baskets', basket } },
         })),
     };
-}
-export function assertCurrentWorkspaceRevision(rt, handle, expected) {
-    const workspace = requireWorkspaceOf(rt, handle);
-    assertWorkspaceRevision(workspace, expected);
-    return workspace;
 }
 //# sourceMappingURL=workspaceView.js.map

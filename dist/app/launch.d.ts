@@ -1,10 +1,10 @@
-import type { ConfigMode } from '../config/constants.js';
+import { type ConfigMode } from '../config/constants.js';
 import type { SolutionContext } from '../config/schema.js';
 import { type ReducedConfiguration } from '../domain/reduce.js';
 import { type RequestCtx } from '../http/request.js';
 import type { RawConfiguration } from '../model/types.js';
 import { type CreateSessionInput } from '../session/SessionStore.js';
-import type { ConfigSession, WorkspaceSession } from '../model/session.js';
+import type { ConfigIntent, ConfigSession, WorkspaceSession } from '../model/session.js';
 import type { Runtime } from './runtime.js';
 interface LaunchOptions {
     expectedRevision?: number | undefined;
@@ -37,6 +37,9 @@ export declare function launch(rt: Runtime, opts: LaunchOptions): Promise<Config
 /** Launches several products into one workspace, all or none. */
 export declare function launchAll(rt: Runtime, productCodes: string[], opts: Omit<LaunchOptions, 'productCode'>): Promise<ConfigSession[]>;
 export declare function prepareLaunch(rt: Runtime, opts: LaunchOptions): Promise<CreateSessionInput>;
+interface AutoDerivedRecords {
+    autoDerivedResults?: unknown[];
+}
 /** Finishes the recalculations postponed at launch for the workspace of a handle. The revision does not change. */
 export declare function settleConfigurations(rt: Runtime, handle: string): Promise<void>;
 export declare function autoDerive(rt: Runtime, reduced: ReducedConfiguration, opts: {
@@ -49,6 +52,8 @@ export declare function autoDerive(rt: Runtime, reduced: ReducedConfiguration, o
     switchedFullModeToExpress?: boolean;
     sourceRaw?: RawConfiguration;
     workspace?: WorkspaceSession;
+    /** Receives the records of the parts DCSC added; the state of the workspace by default. */
+    autoDerived?: AutoDerivedRecords;
 }): Promise<RawConfiguration | undefined>;
 /**
  * Applies selection changes and commits the reconciled result.
@@ -64,12 +69,18 @@ export declare function setUnconfigured(rt: Runtime, handle: string, changes: Ar
     code: string;
     quantity: number;
 }>, expectedWorkspaceRevision: number): Promise<ConfigSession>;
+export declare const isAutoCorrected: (session: ConfigSession) => boolean;
+interface ConfigureOptions {
+    /** Set for a change the user asked for; a change that must stay exactly as sent, such as a cable's parts, leaves it out. */
+    solvesRules?: boolean;
+    switchedFullModeToExpress?: boolean;
+}
 /** Operates only on a detached transaction draft; never acquires another lock. */
 export declare function configureDraft(rt: Runtime, session: ConfigSession, changes: Array<{
     section: string;
     code: string;
     quantity: number;
-}>, ctx: RequestCtx, workspace?: WorkspaceSession, switchedFullModeToExpress?: boolean): Promise<ConfigSession>;
+}>, ctx: RequestCtx, workspace?: WorkspaceSession, { solvesRules, switchedFullModeToExpress }?: ConfigureOptions): Promise<ConfigSession>;
 /** Website controls apply consistently to the complete workspace. */
 export declare function setConfigurationControls(rt: Runtime, handle: string, opts: {
     validationMode?: 'guided' | 'expert' | undefined;
@@ -90,6 +101,8 @@ export declare function setExpressMode(rt: Runtime, session: ConfigSession, expr
 export declare function setQuantity(rt: Runtime, session: ConfigSession, quantity: number, expectedRevision?: number): Promise<ConfigSession>;
 export declare function undo(rt: Runtime, session: ConfigSession, expectedRevision?: number): Promise<boolean>;
 export declare function closeSession(rt: Runtime, handle: string, expectedRevision?: number): Promise<boolean>;
+/** Whether DCSC answers these changes with a whole new configuration, which also completes a fresh launch. */
+export declare const recalculatesHardware: (session: ConfigSession, changes: ConfigIntent['changes']) => boolean;
 /** Unconfigured selections are client-held, so they never go through DCSC derivation. */
 export declare function applySelections(rt: Runtime, session: ConfigSession, changes: Array<{
     section: string;

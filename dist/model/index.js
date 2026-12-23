@@ -245,19 +245,6 @@ export function resolveSection(index, identifier) {
         index.sections.find((s) => s.id.toLowerCase() === needle) ??
         index.sections.find((s) => slug(s.name) === slug(needle) || slug(s.title) === slug(needle)));
 }
-/** Section identifiers to offer back when resolution fails. */
-export function suggestSections(index, identifier, limit = 8) {
-    const needle = identifier.trim().toLowerCase();
-    const scored = index.sections
-        .map((s) => {
-        const hay = `${s.id} ${s.name} ${s.title}`.toLowerCase();
-        return { s, hit: hay.includes(needle) };
-    })
-        .filter((e) => e.hit)
-        .slice(0, limit);
-    const pool = scored.length > 0 ? scored.map((e) => e.s) : index.sections.slice(0, limit);
-    return pool.map((s) => `${s.id} (name: "${s.name}", title: "${s.title}")`);
-}
 /**
  * Cross-tab feature search.
  *

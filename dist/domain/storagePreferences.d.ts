@@ -38,16 +38,6 @@ export interface StorageConnectionNetwork extends Obj {
     expansion: Obj;
     mainSwitch: Obj;
 }
-export interface StorageAssignment {
-    configurationId: string;
-    /** Empty or null selects the website's No Storage option. */
-    networkName: string | null;
-}
-export interface SelectedStorageNetworks {
-    configurations: Obj[];
-    /** The Redux/workspace map; each raw configuration also receives the same string value. */
-    selectedStorageNetwork: Record<string, string>;
-}
 /** Raw inspection must remain possible even for an unsupported imported value. */
 export declare function storageConnectionNetworkSource(state: Obj): unknown;
 /** Resolve current and imported storage envelopes without discarding retained fields. */

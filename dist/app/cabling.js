@@ -22,7 +22,7 @@ import { errorMessage } from '../util/coerce.js';
  * server's connections. Manual port maps are not invented here.
  */
 export async function runAutoConnect(rt, sessionHandle, ctx, expectedRevision, settings) {
-    return rt.sessions.transact(workspaceId(rt, sessionHandle), { expectedRevision, remoteApplied: true }, (workspace) => {
+    return rt.sessions.transact(workspaceId(rt, sessionHandle), { expectedRevision, remoteApplied: true }, async (workspace) => {
         if (settings !== undefined) {
             const merged = mergeAutoConnectSettings(workspaceNetworkState(workspace).autoConnectSettings, settings);
             workspace.serverState.autoConnectSettings = merged;
@@ -454,7 +454,7 @@ export async function applyTopology(rt, opts) {
         const selected = buildSelectedTopologies(draft.raw, { ...fabric,
             networkTypes: workspaceNetworkTypes(fabric, workspace.serverState) }, {
             topology: match.shortName, networkName: opts.networkName,
-            connectorIds: opts.connectorIds, ports: opts.ports,
+            ports: opts.ports,
         }, readStorageConnectionNetworks(workspace.serverState).map(network => network.name));
         if (JSON.stringify(draft.raw.selectedTopologies ?? {}) !== JSON.stringify(selected)) {
             invalidateConnectionGraph(workspace.serverState, 'Network connector selections changed. Regenerate connections.');

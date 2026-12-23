@@ -93,10 +93,6 @@ export declare const FlagSummaryWireSchema: z.ZodObject<{
         }, z.core.$strip>>>;
     }, z.core.$strip>>>;
 }, z.core.$loose>;
-export interface SummaryInsightsInput {
-    type?: 'serviceSaving' | 'flagSummary' | string;
-    workspaceSnapshot: Record<string, unknown>;
-}
 export interface ServiceSavingsResult {
     serviceSaving: Array<{
         price: number;

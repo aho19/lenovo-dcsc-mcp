@@ -71,6 +71,9 @@ export function mergeAutoConnectSettings(current, patch) {
     }
     return { ...structuredClone(objectOrEmpty(current)), ...patch };
 }
+export const summariseAutoConnect = ({ connections, removedManualCables: count }) => ({ connectionCount: connections.length,
+    ...(count === 0 ? {} : { removedManualCables: { count,
+            note: 'Auto-Connect rebuilds every cable. Create these again with dcsc_cabling_set after the last hardware change.' } }) });
 /** One projection for graphs returned by either auto-connect or rack customization. */
 export function projectConnectionGraph(rawConnections) {
     const connections = rawConnections.map(summariseConnection);

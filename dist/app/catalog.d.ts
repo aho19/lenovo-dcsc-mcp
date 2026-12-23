@@ -17,6 +17,7 @@ export declare function settingsGet(rt: Runtime, args: {
     solutionModes: {
         mode: string;
         description: string | undefined;
+        networkDesign: boolean;
     }[];
     locales?: Record<string, unknown>;
 }>;

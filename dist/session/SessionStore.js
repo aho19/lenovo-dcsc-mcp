@@ -186,7 +186,7 @@ export class SessionStore {
             configurable: input.configurable ?? true,
             index: buildIndex(canonicalRaw),
             revision: 1,
-            intents: [],
+            intents: input.intents ?? [],
             snapshots: [],
             createdAt: now,
             lastAccessAt: now,

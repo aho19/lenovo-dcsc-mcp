@@ -8,7 +8,7 @@ export interface NetworkQuery {
     solutionMode?: string | undefined;
     collection: NetworkCollection;
     topology?: string | undefined;
-    optionId?: string | undefined;
+    query?: string | undefined;
     fields?: string[] | undefined;
     offset: number;
     limit: number;
@@ -19,7 +19,6 @@ export type NetworkChange = {
     kind: 'topology';
     topology: string;
     networkName?: string | undefined;
-    connectorIds?: string[] | undefined;
     ports?: string[] | undefined;
     autoConnect?: boolean | undefined;
 } | {

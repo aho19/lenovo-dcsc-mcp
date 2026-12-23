@@ -1,3 +1,4 @@
+import { SERVER_TYPES } from '../config/constants.js';
 import { fetchOfferedAdapters } from '../domain/adapterOffers.js';
 import { DcscError } from '../http/errors.js';
 import { shortDesc } from '../model/project.js';
@@ -5,7 +6,6 @@ import { fitRows } from '../util/fitRows.js';
 /** Keeps one call near half a minute at the request pace, inside the per-call request budget and client timeouts. */
 export const SERVERS_PER_CALL = 35;
 const PARTS_PER_SERVER = 4;
-const CONFIGURABLE_SERVERS = new Set(['server', 'node']);
 const OFFER_NOTE = 'max is the most one server takes. A listed part may need another base, riser or CPU than the preselected one, and GPU-Ready means prepared for the GPU without including it. Launch the server and configure it to confirm.';
 const NOTHING_FOUND_HINT = 'No server checked here lists the part among its adapters. HGX systems are named after their GPU, so also try kind products.';
 const UNREAD_NOTE = 'DCSC refused the adapter lists in couldNotRead, so those servers may still offer the part. Repeat this call to retry only them.';
@@ -61,7 +61,7 @@ export async function serversWithAdapter(rt, args) {
     });
 }
 function serversUnder(entries, categoryPath, includeWithdrawn) {
-    return entries.filter(entry => entry.type === 'CTO' && (includeWithdrawn || !entry.withdrawn) && CONFIGURABLE_SERVERS.has(entry.hardwareType ?? '') &&
+    return entries.filter(entry => entry.type === 'CTO' && (includeWithdrawn || !entry.withdrawn) && SERVER_TYPES.has(entry.hardwareType ?? '') &&
         categoryPath.every((name, depth) => entry.path[depth]?.toLowerCase() === name.toLowerCase()));
 }
 function matchingParts(adapters, terms) {

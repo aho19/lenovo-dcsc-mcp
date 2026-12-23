@@ -11,6 +11,8 @@ export interface ConfigIntent {
         code: string;
         quantity: number;
     }>;
+    /** The parts came with an import, so Auto-Correct may replace those that no longer fit. */
+    imported?: true;
 }
 export interface ConfigSession {
     id: string;

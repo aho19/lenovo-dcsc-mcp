@@ -1,5 +1,5 @@
-import { storageWizardOptions, storageWizardOption, stageStorageWizardChange, } from '../domain/storageWizard.js';
-import { pciWizardOptions, stagePciWizardChange, acceptPciWizardValidation, withPciWizardOption, } from '../domain/pciWizard.js';
+import { storageWizardOptions, storageWizardOption, storageWizardParts, stageStorageWizardChange, } from '../domain/storageWizard.js';
+import { pciWizardChoices, pciWizardOptions, pciWizardParts, stagePciWizardChange, acceptPciWizardValidation, withPciWizardOption, } from '../domain/pciWizard.js';
 import { serializeSections } from '../domain/dcscWire.js';
 import { reconfigureStorageConnectionNetwork } from '../domain/storagePreferences.js';
 import { usesCtoWire } from '../domain/modeFamily.js';
@@ -12,7 +12,7 @@ import { buildWorkspaceNetworkPreferences } from '../domain/networkPreferences.j
 import { workspaceNetworkTypes } from '../domain/workspaceNetworkPreferences.js';
 import { retainReplacedStorageComponents } from '../domain/storageComponentLifecycle.js';
 import { addStorageConnectionNetwork, editStorageConnectionNetwork, readStorageConnectionNetworks, storageConnectionNetworkSource, storagePhysicalTemplateIds, storageDependencyColors, } from '../domain/storagePreferences.js';
-import { buildClusterPreferences, readAutoConnectSettings, readConnectionGraph, projectConnectionGraph, invalidateConnectionGraph, } from '../domain/cabling.js';
+import { buildClusterPreferences, readAutoConnectSettings, readConnectionGraph, projectConnectionGraph, invalidateConnectionGraph, summariseAutoConnect, } from '../domain/cabling.js';
 import { physicalIds, removeWorkspaceReferences } from '../domain/workspaceReferences.js';
 import { buildFloorState } from '../domain/floorWire.js';
 import { buildStorageAssignmentRequest, parseStorageAssignmentResponse } from '../domain/storageAssignment.js';
@@ -23,7 +23,7 @@ import { networkChangeHistoryFactory, storageChangeHistoryFactory, summariseRack
 import { layoutToggleOverrides } from '../domain/floor.js';
 import { ctoLaunchPath, launchQuery } from '../domain/endpoints.js';
 import { configureDraft } from './launch.js';
-import { acceptDerivedWorkspaceConfigurations, autoConnectDraft, prepareConfigIdsDraft, provisionSwitchesDraft, refreshRackMetadata, refreshStorageLayoutDraft, workspaceCablingPayload, workspaceNetworkState } from './workspaceRefresh.js';
+import { acceptDerivedWorkspaceConfigurations, autoConnectDraft, countManualCables, prepareConfigIdsDraft, provisionSwitchesDraft, refreshRackMetadata, refreshStorageLayoutDraft, workspaceCablingPayload, workspaceNetworkState } from './workspaceRefresh.js';
 export function inspectStorageWizard(rt, handle, expectedWorkspaceRevision) {
     const resolved = requireConfiguration(rt.sessions, handle, 'Storage wizard requires one configuration handle.');
     assertWorkspaceRevision(resolved.workspace, expectedWorkspaceRevision);
@@ -55,6 +55,7 @@ export async function setStorageWizard(rt, handle, change, expectedWorkspaceRevi
                 : option?.['configId'] !== change.optionId || option?.['userSelected'] !== true) {
                 throw new Error('Lenovo did not retain the explicit storage wizard selection; the local edit was not committed.');
             }
+            member.intents.at(-1).changes.push(...storageWizardParts(option));
         }
     });
     return inspectStorageWizard(rt, handle);
@@ -63,10 +64,9 @@ export function inspectPciWizard(rt, handle, expectedWorkspaceRevision) {
     const resolved = requireConfiguration(rt.sessions, handle, 'PCI wizard requires one configuration handle.');
     assertWorkspaceRevision(resolved.workspace, expectedWorkspaceRevision);
     const group = linkedGroup(resolved.workspace, resolved.session.configurationId);
-    const options = pciWizardOptions(resolved.session.raw);
     return { session: resolved.session.id, workspace: resolved.workspace.id, workspaceRevision: resolved.workspace.revision,
-        configurationRevision: resolved.session.revision, available: options.length > 0,
-        affectedConfigurationIds: group.memberIds, options };
+        configurationRevision: resolved.session.revision, affectedConfigurationIds: group.memberIds,
+        ...pciWizardChoices(resolved.session.raw) };
 }
 export async function setPciWizard(rt, handle, edit, expectedWorkspaceRevision, ctx) {
     const resolved = requireConfiguration(rt.sessions, handle, 'PCI wizard requires one configuration handle.');
@@ -104,6 +104,7 @@ export async function setPciWizard(rt, handle, edit, expectedWorkspaceRevision, 
             if (active.length !== 1 || active[0]['configId'] !== edit.optionId) {
                 throw new Error('Lenovo did not retain the selected PCI wizard option; the local edit was not committed.');
             }
+            member.intents.at(-1).changes.push(...pciWizardParts(active[0]));
         }
     });
     return inspectPciWizard(rt, handle);
@@ -325,7 +326,7 @@ export async function assignStorageNetwork(rt, handle, opts) {
         throw new Error('Storage assignment requires a configuration handle from dcsc_session_list.');
     }
     const session = resolved.session;
-    let connectionCount;
+    let connected;
     await rt.sessions.transact(session.workspaceId, { expectedRevision: opts.expectedRevision, remoteApplied: true,
         actionHistory: updateHistoryFactory(session.configurationId) }, async (workspace) => {
         const draft = workspace.configurations.get(session.id);
@@ -353,7 +354,7 @@ export async function assignStorageNetwork(rt, handle, opts) {
                 [draft.configurationId]: parsed.configuration.selectedStorageNetwork };
         }
         if (opts.autoConnect)
-            connectionCount = (await autoConnectDraft(rt, workspace, opts.ctx)).connections.length;
+            connected = summariseAutoConnect(await autoConnectDraft(rt, workspace, opts.ctx));
     });
     const workspace = rt.sessions.getWorkspace(session.id);
     return { workspace: workspace.id, session: session.id, configurationId: session.configurationId,
@@ -361,7 +362,7 @@ export async function assignStorageNetwork(rt, handle, opts) {
         selectedStorageNetwork: String(session.raw.selectedStorageNetwork ?? ''),
         autoConnectRequired: opts.autoConnect !== true,
         connectionGraphStale: workspace.serverState.connectionGraphInvalidation !== undefined,
-        ...(connectionCount !== undefined ? { connectionCount } : {}) };
+        ...connected };
 }
 export async function addStorageNetwork(rt, handle, opts) {
     const workspace = rt.sessions.getWorkspace(handle);
@@ -448,7 +449,7 @@ export async function reconfigureStorageNetwork(rt, handle, opts) {
         throw new Error(`Workspace ${handle} not found.`);
     const transaction = { expectedRevision: opts.expectedRevision, remoteApplied: false,
         actionHistory: storageChangeHistoryFactory() };
-    let connectionCount;
+    let connected;
     let preferencesChanged = false;
     let retainedComponents = [];
     await rt.sessions.transact(workspace.id, transaction, async (draft) => {
@@ -476,8 +477,10 @@ export async function reconfigureStorageNetwork(rt, handle, opts) {
         }
         if (opts.autoConnect) {
             transaction.remoteApplied = true;
+            const manualCables = countManualCables(draft);
             await refreshStorageLayoutDraft(rt, draft, opts.ctx);
-            connectionCount = readConnectionGraph(draft.serverState).length;
+            connected = summariseAutoConnect({ connections: readConnectionGraph(draft.serverState),
+                removedManualCables: manualCables - countManualCables(draft) });
         }
     });
     return { workspace: workspace.id, revision: workspace.revision,
@@ -486,13 +489,13 @@ export async function reconfigureStorageNetwork(rt, handle, opts) {
         autoConnectRequired: workspace.serverState.connectionGraphInvalidation !== undefined ||
             preferencesChanged && opts.autoConnect !== true,
         retainedComponents: retainedComponents.map(({ physicalIds, ...component }) => ({ ...component, physicalCount: physicalIds.length })),
-        ...(connectionCount !== undefined ? { connectionCount } : {}) };
+        ...connected };
 }
 export async function setNetworkPreferences(rt, handle, opts) {
     const workspace = rt.sessions.getWorkspace(handle);
     if (!workspace)
         throw new Error(`Workspace ${handle} not found.`);
-    let connectionCount;
+    let connected;
     let preferencesChanged = false;
     const transaction = {
         expectedRevision: opts.expectedRevision,
@@ -528,7 +531,7 @@ export async function setNetworkPreferences(rt, handle, opts) {
         }
         if (opts.autoConnect) {
             transaction.remoteApplied = true;
-            connectionCount = (await autoConnectDraft(rt, draft, opts.ctx)).connections.length;
+            connected = summariseAutoConnect(await autoConnectDraft(rt, draft, opts.ctx));
         }
         else if (preferencesChanged && draft.rackArea.length > 0 &&
             draft.solution.solutionMode === 'HPC and AI - Systems' &&
@@ -544,7 +547,7 @@ export async function setNetworkPreferences(rt, handle, opts) {
         connectionGraphStale: workspace.serverState.connectionGraphInvalidation !== undefined,
         autoConnectRequired: workspace.serverState.connectionGraphInvalidation !== undefined ||
             preferencesChanged && opts.autoConnect !== true,
-        ...(connectionCount !== undefined ? { connectionCount } : {}) };
+        ...connected };
 }
 /** The Storage preference panel: definitions, which configurations use them, and hardware left behind by edits. */
 export function inspectStorageNetworks(rt, handle, expectedRevision) {

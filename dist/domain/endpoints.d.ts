@@ -7,7 +7,6 @@ export type ExportZipPath = `/${EndpointFamily}/export_zip`;
 export declare function autoDerivePath(family: EndpointFamily): AutoDerivePath;
 export declare function exportZipPath(family: EndpointFamily): ExportZipPath;
 export declare function racksCustomizePath(family: EndpointFamily): string;
-export declare function errorCustomizeWithAutoDerivePath(family: EndpointFamily): string;
 export declare function exportXlsPath(family: EndpointFamily): string;
 /** Launch route for a product code; the launch mode picks the route, not only the family. */
 export declare function launchPath(mode: ConfigMode, productCode: string): string;

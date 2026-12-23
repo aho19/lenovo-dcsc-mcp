@@ -16,5 +16,6 @@ export interface SolutionModeInfo {
  * rather than a constant.
  */
 export declare function fetchSolutionModes(http: DcscHttpClient, ctx: RequestCtx): Promise<SolutionModeInfo[]>;
+export declare function lacksNetworkDesign(mode: SolutionModeInfo): boolean;
 /** Picks the requested mode, or the first available, and builds the context. */
 export declare function toSolutionContext(modes: SolutionModeInfo[], preferred?: string): SolutionContext;

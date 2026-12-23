@@ -1,6 +1,6 @@
 import { planNativeManualCableSelection } from '../domain/nativeManualCabling.js';
 import { type CustomizeOptions, type LayoutResult, type RackObject } from '../domain/rack.js';
-import { type AutoConnectResult } from '../domain/cabling.js';
+import { type CompletedAutoConnect } from '../domain/cabling.js';
 import { type RequestCtx } from '../http/request.js';
 import type { RawConfiguration } from '../model/types.js';
 import type { ConfigSession, WorkspaceSession } from '../model/session.js';
@@ -36,7 +36,9 @@ export declare function refreshStorageLayoutDraft(rt: Runtime, ws: WorkspaceSess
 export declare function provisionSwitchesDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx, opts?: {
     deferLayout?: boolean;
 }): Promise<void>;
-export declare function autoConnectDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx, seedConnections?: readonly unknown[], manualCableSelection?: ReturnType<typeof planNativeManualCableSelection> | Array<ReturnType<typeof planNativeManualCableSelection>>): Promise<AutoConnectResult>;
+export declare function requireNetworkDesign(rt: Runtime, workspace: WorkspaceSession): Promise<void>;
+export declare const countManualCables: (workspace: WorkspaceSession) => number;
+export declare function autoConnectDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx, seedConnections?: readonly unknown[], manualCableSelection?: ReturnType<typeof planNativeManualCableSelection> | Array<ReturnType<typeof planNativeManualCableSelection>>): Promise<CompletedAutoConnect>;
 /** Adds the SPA-owned CONFIG_ID metadata; only detached drafts may be passed. */
 export declare function prepareConfigIdsDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx): Promise<void>;
 /** The physical item a single-configuration payload is built on, with the configuration IDs DCSC requires on it. */

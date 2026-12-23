@@ -62,11 +62,4 @@ export interface FabricOptions {
     storageSwitches: StorageSwitch[];
     storageControllers: StorageController[];
 }
-export interface FabricPage<T> {
-    items: T[];
-    total: number;
-    offset: number;
-    limit: number;
-    nextOffset?: number | undefined;
-}
 export declare function fetchFabricOptions(http: DcscHttpClient, ctx: RequestCtx): Promise<FabricOptions>;

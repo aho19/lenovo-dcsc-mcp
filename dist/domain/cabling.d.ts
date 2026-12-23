@@ -73,6 +73,21 @@ export interface AutoConnectResult {
         messages: string[];
     }>;
 }
+/** Auto-Connect rebuilds every cable, so it drops the hand-made ones. */
+export type CompletedAutoConnect = AutoConnectResult & {
+    removedManualCables: number;
+};
+export declare const summariseAutoConnect: ({ connections, removedManualCables: count }: {
+    connections: readonly unknown[];
+    removedManualCables: number;
+}) => {
+    connectionCount: number;
+    removedManualCables?: {
+        count: number;
+        note: string;
+    };
+};
+export type AutoConnectSummary = ReturnType<typeof summariseAutoConnect>;
 /** One projection for graphs returned by either auto-connect or rack customization. */
 export declare function projectConnectionGraph(rawConnections: readonly unknown[]): {
     connections: ConnectionSummary[];

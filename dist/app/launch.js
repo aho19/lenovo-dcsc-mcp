@@ -2,11 +2,13 @@ import { resolveLinkedCloneGroup, projectLinkedCloneResponse, projectHpcLinkedRe
 import { hydrateUnconfiguredCatalog, preserveUnconfiguredSelections, stageUnconfiguredSelection } from '../domain/unconfigured.js';
 import { splitStoragePhysicalDerive } from '../domain/storagePhysicalDerive.js';
 import { hardwareModeFamily, hardwareEndpointFamily, usesCtoWire } from '../domain/modeFamily.js';
+import { SERVER_TYPES } from '../config/constants.js';
 import { applySoftwareDerivePatch, isSoftwareDerivePatch } from '../domain/softwareDerive.js';
 import { mergeLfoSoftwareTab } from '../domain/lfoWire.js';
 import { buildAutoDeriveRequest, buildGroups, newConfigurationId, reduceConfiguration, } from '../domain/reduce.js';
 import { withDerivedPlacements } from '../domain/rack.js';
 import { readStorageConnectionNetworks, managedStorageComponentIds, configurationCloneDependency, storagePhysicalTemplateIds, } from '../domain/storagePreferences.js';
+import { fetchUncorrectedSections, solveRules, withoutLaunchMemory } from '../domain/autoCorrect.js';
 import { invalidateConnectionGraph } from '../domain/cabling.js';
 import { physicalIds, removeWorkspaceReferences } from '../domain/workspaceReferences.js';
 import { buildRackRecustomizeBody, parseRackRecustomizeResult } from '../domain/rackRecustomize.js';
@@ -15,6 +17,7 @@ import { projectAutoDerivedSelections } from '../domain/autoDerivedSelections.js
 import { buildLfoHardwareDeriveRequest } from '../domain/lfoWire.js';
 import { resolveSection } from '../model/index.js';
 import {} from '../http/request.js';
+import { DcscThrottledError } from '../http/errors.js';
 import { logger } from '../http/trace.js';
 import {} from '../session/SessionStore.js';
 import { addHistoryFactory, catalogCodeSet, configurationControlsHistoryFactory, prepareConfigurationChanges, removeHistoryFactory, summariseRackArea, updateHistoryFactory, assertWorkspaceRevision, requireConfiguration, linkedGroup, rebuildDerived, } from './serviceHelpers.js';
@@ -153,10 +156,10 @@ export async function prepareLaunch(rt, opts) {
 }
 /** DCSC's recalculation of a fresh launch; undefined when it fails, which leaves the launch usable as it is. */
 async function recalculateLaunch(rt, launched) {
-    const { raw, configurationId, mode, solution, ctx } = launched;
+    const { raw, configurationId, mode, solution, ctx, autoDerived } = launched;
     try {
         const reduced = reduceConfiguration(raw, configurationId, hardwareModeFamily(mode), solution.solutionMode);
-        return await autoDerive(rt, reduced, { ctx, solution, mode, validationMode: 'guided' });
+        return await autoDerive(rt, reduced, { ctx, solution, mode, validationMode: 'guided', ...(autoDerived ? { autoDerived } : {}) });
     }
     catch (err) {
         logger().warn({ productCode: raw.sliceCtoCode, mode, err: errorMessage(err) }, 'Recalculating the launched configuration failed; it stays as launched until a change succeeds');
@@ -176,7 +179,8 @@ export async function settleConfigurations(rt, handle) {
 async function settle(rt, session) {
     const { awaitsRecalculation: _done, ...launched } = session.raw;
     const { id, configurationId, mode, solution, locale } = session;
-    const derived = await recalculateLaunch(rt, { raw: launched, configurationId, mode, solution, ctx: rt.newCtx({ locale, solution }) });
+    const added = {};
+    const derived = await recalculateLaunch(rt, { raw: launched, configurationId, mode, solution, ctx: rt.newCtx({ locale, solution }), autoDerived: added });
     // A request cut off by shutdown is not DCSC's answer; the next start asks again.
     if (!derived && rt.isClosing)
         return;
@@ -187,6 +191,10 @@ async function settle(rt, session) {
             hipoDerivedItems: derived.hipoDerivedItems ?? launched.hipoDerivedItems,
             hipoServiceCtoServices: derived.hipoServiceCtoServices ?? launched.hipoServiceCtoServices } : launched;
         draft.primed = derived !== undefined;
+        // DCSC puts back a part the user removes unless the request says it was already added once.
+        if (added.autoDerivedResults) {
+            workspace.serverState.autoDerivedResults = [...workspace.serverState.autoDerivedResults ?? [], ...added.autoDerivedResults];
+        }
         rebuildDerived(draft, workspace);
     });
 }
@@ -203,7 +211,7 @@ export async function autoDerive(rt, reduced, opts) {
         rackBody.configurations = rackBody.configurations
             .map(config => config.id === reduced.id ? reduced : config);
     }
-    else if (opts.workspace && (storageComponent || configIdTargetCodes(opts.sourceRaw).length > 0 ||
+    else if (!lfoHardware && opts.workspace && (storageComponent || configIdTargetCodes(opts.sourceRaw).length > 0 ||
         Array.isArray(opts.workspace.serverState.autoDerivedResults) && opts.workspace.serverState.autoDerivedResults.length > 0)) {
         rackBody = buildAutoDeriveRequest(opts.workspace, { validationMode: opts.validationMode,
             ...(opts.autoCorrect !== undefined ? { autoCorrect: opts.autoCorrect } : {}) });
@@ -234,8 +242,10 @@ export async function autoDerive(rt, reduced, opts) {
         ctx: { ...opts.ctx, locale: opts.workspace?.locale ?? opts.ctx.locale, solution: opts.solution },
     });
     const metadata = res.raw;
-    if (opts.workspace && Array.isArray(metadata.autoDerivedResults)) {
-        opts.workspace.serverState.autoDerivedResults = structuredClone(metadata.autoDerivedResults);
+    const autoDerived = opts.autoDerived ?? opts.workspace?.serverState;
+    // A preconfigured model is sent without the records, so its reply lacks those of the other configurations.
+    if (autoDerived && !lfoHardware && Array.isArray(metadata.autoDerivedResults)) {
+        autoDerived.autoDerivedResults = structuredClone(metadata.autoDerivedResults);
     }
     if (storageComponent && opts.workspace && Array.isArray(metadata.configurations)) {
         const aliases = new Map([...storagePhysicalTemplateIds(opts.workspace)].filter(([id, template]) => id !== template));
@@ -270,7 +280,17 @@ export async function configure(rt, session, changes, ctx, expectedRevision) {
     }, async (workspace, draft) => {
         if (!draft)
             throw new Error('A configuration handle is required.');
-        return configureDraft(rt, draft, changes, ctx, workspace);
+        const isSoftware = ({ section }) => tabTypeOf(draft, section) === 'software';
+        const isMixed = changes.some(isSoftware) && !changes.every(isSoftware);
+        if (!isMixed || linkedGroup(workspace, draft.configurationId).linked) {
+            return configureDraft(rt, draft, changes, ctx, workspace, { solvesRules: true });
+        }
+        // DCSC derives software in an editing context of its own.
+        await configureDraft(rt, draft, changes.filter(change => !isSoftware(change)), ctx, workspace, { solvesRules: true });
+        await configureDraft(rt, draft, changes.filter(isSoftware), ctx, workspace, { solvesRules: true });
+        // One edit to the user, so undo takes one step back.
+        draft.intents.splice(-2, 2, { at: Date.now(), changes });
+        return draft;
     });
 }
 export async function loadUnconfigured(rt, handle, expectedWorkspaceRevision, ctx) {
@@ -326,21 +346,43 @@ export async function setUnconfigured(rt, handle, changes, expectedWorkspaceRevi
     });
     return rt.sessions.get(handle);
 }
+export const isAutoCorrected = (session) => session.autoCorrect && session.mode === 'cto' && SERVER_TYPES.has(session.product.type);
+/** The website's Auto-Correct: DCSC's rule solver completes a change without touching the sections the user edited. */
+async function autoCorrect(rt, session, changed, changes, ctx) {
+    if (!isAutoCorrected(session))
+        return changed;
+    const intents = [...session.intents, { at: Date.now(), changes }];
+    const sections = withoutLaunchMemory(changed.sections, new Set(intents.flatMap(intent => intent.changes.map(change => change.code))));
+    const edits = intents.filter(intent => !intent.imported).flatMap(intent => intent.changes);
+    const editedSections = edits.flatMap(change => resolveSection(session.index, change.section)?.name ?? []);
+    try {
+        const uncorrected = await rt.uncorrectedSections.get(session.product.code, () => fetchUncorrectedSections(rt.http, session.product.code, ctx));
+        const corrected = await solveRules(rt.http, ctx, { ...changed, sections }, [...new Set([...uncorrected, ...editedSections])]);
+        return { ...changed, sections: corrected ?? sections };
+    }
+    catch (err) {
+        if (err instanceof DcscThrottledError)
+            throw err;
+        throw new Error('Auto-Correct could not reach the DCSC rule solver, so nothing was changed. Repeat the call; if it fails again, ' +
+            'pass autoCorrect false to apply the change without corrections.', { cause: err });
+    }
+}
 /** Operates only on a detached transaction draft; never acquires another lock. */
-export async function configureDraft(rt, session, changes, ctx, workspace, switchedFullModeToExpress = false) {
+export async function configureDraft(rt, session, changes, ctx, workspace, { solvesRules = false, switchedFullModeToExpress = false } = {}) {
     const previousSelections = new Map(session.index.selected);
     if (workspace)
         await prepareConfigIdsDraft(rt, workspace, ctx);
     if (workspace) {
         const group = linkedGroup(workspace, session.configurationId);
         if (group.linked)
-            return configureLinkedDraft(rt, workspace, session, changes, ctx, group);
+            return configureLinkedDraft(rt, workspace, session, changes, ctx, group, solvesRules);
     }
     // Client-held fabric fields: keep across autoDerive, but do not post them
     // in the derive body — DCSC rejects unknown/extra topology shapes (400).
     const preservedTopologies = session.reduced.selectedTopologies ?? {};
     const preservedRole = session.reduced.nodeRole ?? '';
-    const { reduced: forDerive, softwareEdit } = prepareConfigurationChanges(session, changes);
+    const { reduced, softwareEdit, hardwareEdit } = prepareConfigurationChanges(session, changes);
+    const forDerive = solvesRules && hardwareEdit ? await autoCorrect(rt, session, reduced, changes, ctx) : reduced;
     const updated = await autoDerive(rt, forDerive, {
         ctx,
         solution: session.solution,
@@ -393,7 +435,7 @@ export async function configureDraft(rt, session, changes, ctx, workspace, switc
     return session;
 }
 /** Fan out the explicit updateConfigurationIds contract for GP and shared HPC node/chassis/switch/materialized-storage edits. */
-async function configureLinkedDraft(rt, workspace, initiating, changes, ctx, group) {
+async function configureLinkedDraft(rt, workspace, initiating, changes, ctx, group, solvesRules) {
     const members = group.memberIds.map(id => [...workspace.configurations.values()].find(value => value.configurationId === id));
     const editor = members.find(member => member.configurationId === group.rootId);
     const hpcNodes = workspace.solution.solutionMode === 'HPC and AI - Systems' && members.every(member => member.raw.type === 'node');
@@ -426,6 +468,11 @@ async function configureLinkedDraft(rt, workspace, initiating, changes, ctx, gro
     const softwareEdit = prepared[0].softwareEdit;
     if (prepared.some(value => value.softwareEdit !== softwareEdit))
         throw new Error('Linked members disagree on the selected editing context.');
+    if (solvesRules && prepared[0].hardwareEdit) {
+        const { sections } = await autoCorrect(rt, initiating, prepared.find(({ member }) => member === initiating).reduced, changes, ctx);
+        for (const value of prepared)
+            value.reduced = { ...value.reduced, sections: structuredClone(sections) };
+    }
     const body = buildAutoDeriveRequest(workspace, { validationMode: initiating.validationMode, autoCorrect: initiating.autoCorrect });
     body.customizingIds = [...group.memberIds];
     const byId = new Map(prepared.map(value => [value.member.configurationId, value.reduced]));
@@ -524,6 +571,9 @@ export async function setConfigurationControls(rt, handle, opts) {
             throw new Error('Auto-Correct cannot be enabled in Expert mode.');
         const autoCorrect = mode === 'expert' ? false : opts.autoCorrect
             ?? [...workspace.configurations.values()].every((session) => session.autoCorrect);
+        const turnsOnAutoCorrect = autoCorrect && [...workspace.configurations.values()].some((session) => !session.autoCorrect);
+        // Switching Auto-Correct off only affects later changes; the website sends nothing for it either.
+        const recalculates = mode !== workspace.validationMode || turnsOnAutoCorrect;
         workspace.validationMode = mode;
         for (const session of workspace.configurations.values()) {
             session.validationMode = mode;
@@ -531,7 +581,7 @@ export async function setConfigurationControls(rt, handle, opts) {
         }
         const applied = new Set();
         for (const session of workspace.configurations.values()) {
-            if (!session.configurable || applied.has(session.configurationId))
+            if (!recalculates || !session.configurable || applied.has(session.configurationId))
                 continue;
             const group = linkedGroup(workspace, session.configurationId);
             await configureDraft(rt, session, [], { ...opts.ctx, locale: workspace.locale }, workspace);
@@ -551,13 +601,13 @@ export async function setExpressMode(rt, session, express, ctx, expectedRevision
         actionHistory: updateHistoryFactory(session.configurationId) }, async (workspace, draft) => {
         if (!draft)
             throw new Error('A configuration handle is required.');
-        if (!draft.reduced.expressModeAvailable)
-            throw new Error('This configuration has no AI Express mode.');
         if (draft.reduced.showExpressMode === express)
             return draft;
+        if (!draft.reduced.expressModeAvailable)
+            throw new Error('This configuration has no AI Express mode.');
         draft.raw = { ...draft.raw, showExpressMode: express };
         rebuildDerived(draft, workspace);
-        return configureDraft(rt, draft, [], { ...ctx, locale: workspace.locale }, workspace, express);
+        return configureDraft(rt, draft, [], { ...ctx, locale: workspace.locale }, workspace, { switchedFullModeToExpress: express });
     });
 }
 /**
@@ -666,12 +716,15 @@ export async function closeSession(rt, handle, expectedRevision) {
         return true;
     });
 }
+const tabTypeOf = (session, sectionReference) => {
+    const section = resolveSection(session.index, sectionReference);
+    return section && session.raw.tabs?.find((tab) => tab.title === section.tab)?.type;
+};
+/** Whether DCSC answers these changes with a whole new configuration, which also completes a fresh launch. */
+export const recalculatesHardware = (session, changes) => changes.length > 0 && changes.every(({ section }) => !['software', 'UNCONFIGURED_TAB'].includes(tabTypeOf(session, section) ?? ''));
 /** Unconfigured selections are client-held, so they never go through DCSC derivation. */
 export async function applySelections(rt, session, changes, ctx, expectedWorkspaceRevision) {
-    const targetsUnconfigured = changes.map((change) => {
-        const section = resolveSection(session.index, change.section);
-        return section !== undefined && session.raw.tabs?.find((tab) => tab.title === section.tab)?.type === 'UNCONFIGURED_TAB';
-    });
+    const targetsUnconfigured = changes.map((change) => tabTypeOf(session, change.section) === 'UNCONFIGURED_TAB');
     if (targetsUnconfigured.some(Boolean)) {
         if (!targetsUnconfigured.every(Boolean)) {
             throw new Error('Send Unconfigured selections in a dcsc_configure call of their own, apart from hardware or software sections.');

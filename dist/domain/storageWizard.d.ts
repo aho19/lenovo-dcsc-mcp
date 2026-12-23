@@ -11,6 +11,12 @@ export interface StorageWizardChange {
 }
 export declare function storageWizardOptions(raw: RawConfiguration): Obj[];
 export declare function storageWizardOption(raw: RawConfiguration): Obj | null;
+/** The parts an option selects, as changes the user made. */
+export declare function storageWizardParts(option: Obj | null): Array<{
+    section: string;
+    code: string;
+    quantity: number;
+}>;
 export declare function stageStorageWizardChange(raw: RawConfiguration, change: StorageWizardChange): RawConfiguration;
 /** Native query builder emits selected wizard features outside Controller and Backplane. */
 export declare function storageWizardSections(raw: RawConfiguration, sections: WireSection[], detectDriveChanges?: boolean): WireSection[];

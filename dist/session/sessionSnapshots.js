@@ -87,7 +87,7 @@ export function buildConfigSession(input, workspaceId, now = Date.now()) {
         configurable: input.configurable ?? true,
         index: buildIndex(canonicalRaw),
         revision: 1,
-        intents: [],
+        intents: structuredClone(input.intents ?? []),
         snapshots: [],
         createdAt: now,
         lastAccessAt: now,

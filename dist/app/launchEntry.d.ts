@@ -1,3 +1,4 @@
+import type { ConfigMode } from '../config/constants.js';
 import type { ConfigSession, WorkspaceSession } from '../model/session.js';
 import type { StandaloneSoftwareState } from '../domain/standalone.js';
 import type { ImportResult } from './serviceHelpers.js';
@@ -46,5 +47,6 @@ export type LaunchEntryOutcome = {
     kind: 'services';
     workspace: WorkspaceSession;
 };
+export declare function isHardwareMode(mode: LaunchEntryMode): mode is ConfigMode;
 /** Opens whatever the website's Customize entry points open, from one set of inputs. */
 export declare function launchEntry(rt: Runtime, input: LaunchEntryInput): Promise<LaunchEntryOutcome>;

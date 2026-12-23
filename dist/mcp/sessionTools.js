@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { compareScenarios, sizeScaleOut } from '../app/compare.js';
-import { launchEntry, LAUNCH_MODES, MAX_LAUNCHES } from '../app/launchEntry.js';
+import { isHardwareMode, launchEntry, LAUNCH_MODES, MAX_LAUNCHES } from '../app/launchEntry.js';
+import { lookUpOptions, MAX_LOOKUPS } from '../app/optionLookup.js';
 import { assertWorkspaceRevision } from '../app/serviceHelpers.js';
 import { BASKETS } from '../app/standalone.js';
 import { inspectValidationJobs } from '../app/validation.js';
@@ -34,6 +35,9 @@ const compareSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('insights'), session: z.string(),
         insight: z.enum(['serviceSaving', 'flagSummary']).optional().default('serviceSaving') }),
 ]);
+const FOUND_PER_LOOKUP = 25;
+/** Keeps the reply, with at least one row per lookup, inside its size budget. */
+const MAX_FOUND_LOOKUPS = 16;
 function launchSummary(session, revision) {
     return projectSummary({ sessionId: session.id, revision, raw: session.raw, index: session.index,
         currency: session.locale.currency, country: session.locale.country });
@@ -48,11 +52,14 @@ export function registerSessionTools(server, service) {
                 .describe('cto, lfo (preconfigured) or lfo-as-cto for hardware; reference-solution; software; services; unconfigured.'),
             productCode: z.union([z.string(), z.array(z.string()).min(1).max(MAX_LAUNCHES)]).optional()
                 .describe('E.g. "7D73CTO1WW"; a list opens several hardware products at once.'),
+            find: z.array(z.string()).min(1).max(MAX_LOOKUPS).optional()
+                .describe('Hardware: parts to look up in the reply, as dcsc_configuration_get query does, e.g. ["32C", "64GB RDIMM"].'),
             sid: z.string().max(160).optional().describe('Reference solution SID or CRN id, for mode reference-solution.'),
             session: z.string().optional().describe('Existing workspace to add to, or the configuration for mode unconfigured.'),
             expectedRevision,
             label: z.string().optional(),
-            solutionMode: z.string().optional(),
+            solutionMode: z.string().optional()
+                .describe('Racks with switches or cables need one with networkDesign.'),
             replace: z.boolean().optional().default(false).describe('Software and services: reset the basket.'),
             refresh: z.boolean().optional().default(false).describe('Software and services: reload the catalog and keep selections.'),
             productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: serviced product quantity.'),
@@ -60,6 +67,13 @@ export function registerSessionTools(server, service) {
             subCategory: z.string().optional().default('Point of Sale').describe('Services: sub-category.'),
         },
     }, async (args) => guard(async () => {
+        const products = [args.productCode ?? []].flat().length;
+        if (args.find && !isHardwareMode(args.mode))
+            throw new Error('find looks up parts of hardware products only.');
+        if (args.find && args.find.length * products > MAX_FOUND_LOOKUPS) {
+            throw new Error(`find looks up at most ${MAX_FOUND_LOOKUPS} parts in one launch; this is ${args.find.length} parts for ${products} products. ` +
+                'Launch without find, then pass the parts to dcsc_configuration_get as query.');
+        }
         const outcome = await launchEntry(service, args);
         if (outcome.kind === 'hardware') {
             const { solutionMode, launched } = outcome;
@@ -74,9 +88,20 @@ export function registerSessionTools(server, service) {
                     }
                     : {}),
             }));
-            return configurations.length === 1
-                ? { workspace: id, ...configurations[0], solutionMode }
-                : { workspace: id, revision, solutionMode, configurations: configurations.map(({ revision: _revision, ...rest }) => rest) };
+            const reply = (found) => configurations.length === 1
+                ? { workspace: id, ...configurations[0], solutionMode, ...found[0] }
+                : { workspace: id, revision, solutionMode, configurations: configurations.map(({ revision: _revision, ...rest }, index) => ({ ...rest, ...found[index] })) };
+            if (!args.find)
+                return reply([]);
+            const maxBytes = Math.floor((PAGE_BYTE_BUDGET - jsonBytes(reply([]))) / launched.length);
+            const found = await Promise.all(launched.map(async ({ session }) => {
+                const { revision: _revision, currency: _currency, ...parts } = await lookUpOptions(service, session, { query: args.find, filter: 'all', limit: FOUND_PER_LOOKUP, offset: 0 }, maxBytes);
+                return parts;
+            }));
+            const complete = reply(found);
+            return jsonBytes(complete) <= PAGE_BYTE_BUDGET ? complete : {
+                ...reply([]), note: 'The parts did not fit in this reply. Look them up with dcsc_configuration_get and query.'
+            };
         }
         if (outcome.kind === 'unconfigured') {
             const { id, revision } = requireWorkspaceOf(service, outcome.session.id);

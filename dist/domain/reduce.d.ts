@@ -1,7 +1,7 @@
 import type { ConfigMode } from '../config/constants.js';
 import type { SolutionContext } from '../config/schema.js';
 import type { RawConfiguration } from '../model/types.js';
-import { type WireResult, type WireSection } from './dcscWire.js';
+import { type WireSection } from './dcscWire.js';
 import type { WorkspaceSession } from '../model/session.js';
 /**
  * Builds the *reduced* configuration model DCSC expects on mutation and export.
@@ -17,7 +17,6 @@ import type { WorkspaceSession } from '../model/session.js';
  */
 /** DCSC identifies a configuration with a client-generated id: `US__<uuid>0`. */
 export declare function newConfigurationId(country: string): string;
-export type ReducedResult = WireResult;
 export type ReducedSection = WireSection;
 /** Describes the single change being applied. DCSC reconciles from this. */
 export interface ConfigDelta {

@@ -1,14 +1,12 @@
 import { preloadFeatureSpecs } from './catalog.js';
-import { launchAll, loadUnconfigured, modesContaining, settleConfigurations } from './launch.js';
+import { launchAll, loadUnconfigured, modesContaining } from './launch.js';
 import { launchReferenceSolution } from './importExport.js';
 import { launchServices, launchSoftware } from './standalone.js';
-import { logger } from '../http/trace.js';
-import { errorMessage } from '../util/coerce.js';
 export const HARDWARE_LAUNCH_MODES = ['cto', 'lfo', 'lfo-as-cto', 'lfo-add-options'];
 export const LAUNCH_MODES = [...HARDWARE_LAUNCH_MODES, 'reference-solution', 'software', 'services', 'unconfigured'];
 /** Keeps the reply inside its size budget and the call inside the request budget. */
 export const MAX_LAUNCHES = 8;
-function isHardwareMode(mode) {
+export function isHardwareMode(mode) {
     return HARDWARE_LAUNCH_MODES.includes(mode);
 }
 /** Opens whatever the website's Customize entry points open, from one set of inputs. */
@@ -68,7 +66,6 @@ export async function launchEntry(rt, input) {
         postponeRecalculation: true,
         ...(input.label !== undefined ? { label: input.label } : {}),
     });
-    settleConfigurations(rt, sessions[0].id).catch((err) => logger().warn({ err: errorMessage(err) }, 'The next call on this session recalculates it'));
     for (const session of sessions)
         if (session.mode === 'cto')
             preloadFeatureSpecs(rt, session);

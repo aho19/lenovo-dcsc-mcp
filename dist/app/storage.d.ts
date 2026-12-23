@@ -5,6 +5,7 @@ import { type PowerControlChanges } from '../domain/powerControls.js';
 import { type WorkspaceNetworkSelection } from '../domain/networkPreferences.js';
 import { type DetachedStorageComponent } from '../domain/storageComponentLifecycle.js';
 import { type StorageNetworkInput } from '../domain/storagePreferences.js';
+import { type AutoConnectSummary } from '../domain/cabling.js';
 import { type AcceptedStoragePlacement } from '../domain/storagePlacement.js';
 import { type RequestCtx } from '../http/request.js';
 import type { Runtime } from './runtime.js';
@@ -33,22 +34,66 @@ export declare function setStorageWizard(rt: Runtime, handle: string, change: St
     notices: {};
 }>;
 export declare function inspectPciWizard(rt: Runtime, handle: string, expectedWorkspaceRevision?: number): {
+    available: boolean;
+    options: {
+        optionId: unknown;
+        active: boolean;
+        price: unknown;
+        note: unknown;
+        rows: {
+            rowId: unknown;
+            enabled: unknown;
+            required?: boolean;
+            adapter?: {};
+            adapterType?: unknown;
+            slots: {
+                code: unknown;
+                slot: unknown;
+                section: unknown;
+                selected?: boolean;
+            }[];
+        }[];
+    }[];
+    parts: Record<string, {
+        desc: unknown;
+        price: unknown;
+    }>;
     session: string;
     workspace: string;
     workspaceRevision: number;
     configurationRevision: number;
-    available: boolean;
     affectedConfigurationIds: string[];
-    options: import("../util/coerce.js").Obj[];
 };
 export declare function setPciWizard(rt: Runtime, handle: string, edit: PciWizardEdit, expectedWorkspaceRevision: number, ctx: RequestCtx): Promise<{
+    available: boolean;
+    options: {
+        optionId: unknown;
+        active: boolean;
+        price: unknown;
+        note: unknown;
+        rows: {
+            rowId: unknown;
+            enabled: unknown;
+            required?: boolean;
+            adapter?: {};
+            adapterType?: unknown;
+            slots: {
+                code: unknown;
+                slot: unknown;
+                section: unknown;
+                selected?: boolean;
+            }[];
+        }[];
+    }[];
+    parts: Record<string, {
+        desc: unknown;
+        price: unknown;
+    }>;
     session: string;
     workspace: string;
     workspaceRevision: number;
     configurationRevision: number;
-    available: boolean;
     affectedConfigurationIds: string[];
-    options: import("../util/coerce.js").Obj[];
 }>;
 export declare function inspectWorkspacePowerControls(rt: Runtime, handle: string, expectedWorkspaceRevision?: number): {
     available: boolean;
@@ -163,9 +208,8 @@ export declare function assignStorageNetwork(rt: Runtime, handle: string, opts: 
     configurationRevision: number;
     selectedStorageNetwork: string;
     autoConnectRequired: boolean;
-    connectionCount?: number;
     connectionGraphStale: boolean;
-}>;
+} & Partial<AutoConnectSummary>>;
 export declare function addStorageNetwork(rt: Runtime, handle: string, opts: {
     input: Omit<StorageNetworkInput, 'controllerId'> & {
         controllerId?: string | undefined;
@@ -202,11 +246,10 @@ export declare function reconfigureStorageNetwork(rt: Runtime, handle: string, o
     storageNetworkCount: number;
     connectionGraphStale: boolean;
     autoConnectRequired: boolean;
-    connectionCount?: number;
     retainedComponents: Array<Omit<DetachedStorageComponent, 'physicalIds'> & {
         physicalCount: number;
     }>;
-}>;
+} & Partial<AutoConnectSummary>>;
 export declare function setNetworkPreferences(rt: Runtime, handle: string, opts: {
     selections: WorkspaceNetworkSelection[];
     expectedRevision?: number | undefined;
@@ -216,10 +259,9 @@ export declare function setNetworkPreferences(rt: Runtime, handle: string, opts:
     workspace: string;
     revision: number;
     selections: unknown[];
-    connectionCount?: number;
     connectionGraphStale: boolean;
     autoConnectRequired: boolean;
-}>;
+} & Partial<AutoConnectSummary>>;
 /** The Storage preference panel: definitions, which configurations use them, and hardware left behind by edits. */
 export declare function inspectStorageNetworks(rt: Runtime, handle: string, expectedRevision?: number): {
     workspace: string;

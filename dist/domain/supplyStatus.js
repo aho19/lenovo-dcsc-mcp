@@ -93,29 +93,4 @@ export async function fetchSupplyStatus(http, ctx, input) {
         raw,
     };
 }
-/**
- * Fetches ESD (Electronic Software Delivery) info or alternatives.
- * Endpoints:
- * - POST /sst/esd/info
- * - POST /sst/esd/alternative
- */
-export async function fetchEsdInfo(http, ctx, input) {
-    const path = input.action === 'info' ? '/sst/esd/info' : '/sst/esd/alternative';
-    const endpoint = input.action === 'info' ? 'sst_esd_info' : 'sst_esd_alternative';
-    const res = await http.send({
-        endpoint,
-        method: 'POST',
-        path,
-        body: { kind: 'json', value: input.payload },
-        responseKind: 'json',
-        timeoutClass: 'interactive',
-        requiresSolution: false,
-        ctx,
-    });
-    return {
-        action: input.action,
-        data: res.raw,
-        raw: res.raw,
-    };
-}
 //# sourceMappingURL=supplyStatus.js.map

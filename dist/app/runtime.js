@@ -2,7 +2,7 @@ import { fetchCatalog } from '../domain/catalog.js';
 import { fetchFabricOptions } from '../domain/fabric.js';
 import { fetchLocales, localeFromOption } from '../domain/locale.js';
 import { defaultExportTypes } from '../domain/reduce.js';
-import { fetchSolutionModes, toSolutionContext } from '../domain/context.js';
+import { fetchSolutionModes, lacksNetworkDesign, toSolutionContext } from '../domain/context.js';
 import { MetadataCache } from '../files/metadataCache.js';
 import { DcscHttpClient, RequestBudget } from '../http/request.js';
 import { logger, newCorrId } from '../http/trace.js';
@@ -24,31 +24,34 @@ export class AsyncTtlCache {
         this.stored = stored;
     }
     get(key, load) {
-        const hit = this.#entries.get(key);
-        if (hit && this.#isFresh(hit.at))
-            return hit.promise;
         for (const [other, { at }] of this.#entries)
             if (!this.#isFresh(at))
                 this.#entries.delete(other);
-        const fileKey = `${this.stored?.name}|${key}`;
-        const saved = this.stored?.files.read(fileKey);
-        if (saved && this.#isFresh(saved.at)) {
-            const promise = Promise.resolve(saved.value);
-            this.#entries.set(key, { promise, at: saved.at });
-            return promise;
-        }
+        const saved = this.peek(key);
+        if (saved)
+            return saved;
         const entry = { promise: load(), at: Date.now() };
         this.#entries.set(key, entry);
-        entry.promise.then(value => this.stored?.files.write(fileKey, { value, at: entry.at }), () => {
+        entry.promise.then(value => this.stored?.files.write(this.#fileKey(key), { value, at: entry.at }), () => {
             if (this.#entries.get(key) === entry)
                 this.#entries.delete(key);
         });
         return entry.promise;
     }
-    /** A value already loaded or loading; never fetches. */
+    /** A value already loaded, stored or loading; never fetches. */
     peek(key) {
         const hit = this.#entries.get(key);
-        return hit && this.#isFresh(hit.at) ? hit.promise : undefined;
+        if (hit && this.#isFresh(hit.at))
+            return hit.promise;
+        const saved = this.stored?.files.read(this.#fileKey(key));
+        if (!saved || !this.#isFresh(saved.at))
+            return undefined;
+        const promise = Promise.resolve(saved.value);
+        this.#entries.set(key, { promise, at: saved.at });
+        return promise;
+    }
+    #fileKey(key) {
+        return `${this.stored?.name}|${key}`;
     }
     #isFresh(at) {
         return Date.now() - at < this.ttlMs;
@@ -65,7 +68,7 @@ export class Runtime {
     sessions = new SessionStore();
     mipCatalogCache = new Map();
     referencesCache = new AsyncTtlCache(CATALOG_TTL_MS);
-    /** Recalculations still running after a launch, by configuration handle. */
+    /** Postponed launch recalculations in progress, by configuration handle. */
     recalculations = new Map();
     /** Supply and lifecycle by product, then by part code; undefined marks a part DCSC returned nothing for. */
     featureSpecCache = new AsyncTtlCache(SUPPLY_TTL_MS);
@@ -73,6 +76,8 @@ export class Runtime {
     launchTrees = new AsyncTtlCache(LAUNCH_TREE_TTL_MS);
     /** The PCI tab of each server, by locale, solution mode and product. */
     offeredAdapters;
+    /** Sections DCSC never auto-corrects, by product. */
+    uncorrectedSections;
     #modes;
     #catalog;
     #fabric;
@@ -86,6 +91,7 @@ export class Runtime {
         this.#modes = new AsyncTtlCache(CATALOG_TTL_MS, { name: `modes|${config.host}`, files });
         this.#catalog = new AsyncTtlCache(CATALOG_TTL_MS, { name: `catalog|${config.host}`, files });
         this.offeredAdapters = new AsyncTtlCache(CATALOG_TTL_MS, { name: `adapters|${config.host}`, files });
+        this.uncorrectedSections = new AsyncTtlCache(CATALOG_TTL_MS, { name: `uncorrected|${config.host}`, files });
         this.#fabric = new AsyncTtlCache(CATALOG_TTL_MS, { name: `fabric|${config.host}`, files });
         const persisted = loadSessions(this.sessions, config);
         this.sessions.setPersistenceWriter(createPersistenceWriter(config));
@@ -129,6 +135,11 @@ export class Runtime {
     }
     async solutionModes(ctx) {
         return this.#modes.get(localeKey(ctx.locale), () => fetchSolutionModes(this.http, ctx));
+    }
+    /** Whether a mode is known to lack Auto-Connect and network preferences. Reads what is loaded and never fetches. */
+    async lacksNetworkDesign({ solution, locale }) {
+        const info = (await this.#modes.peek(localeKey(locale)))?.find(({ mode }) => mode === solution.solutionMode);
+        return info !== undefined && lacksNetworkDesign(info);
     }
     /** The export types the website offers for a solution mode. */
     async defaultExportTypes(solution) {

@@ -23,7 +23,7 @@ export declare class AsyncTtlCache<T> {
         files: MetadataCache;
     } | undefined);
     get(key: string, load: () => Promise<T>): Promise<T>;
-    /** A value already loaded or loading; never fetches. */
+    /** A value already loaded, stored or loading; never fetches. */
     peek(key: string): Promise<T> | undefined;
 }
 export interface Cached<T> {
@@ -37,7 +37,7 @@ export declare class Runtime {
     readonly sessions: SessionStore;
     readonly mipCatalogCache: Map<string, Cached<unknown>>;
     readonly referencesCache: AsyncTtlCache<unknown>;
-    /** Recalculations still running after a launch, by configuration handle. */
+    /** Postponed launch recalculations in progress, by configuration handle. */
     readonly recalculations: Map<string, Promise<void>>;
     /** Supply and lifecycle by product, then by part code; undefined marks a part DCSC returned nothing for. */
     readonly featureSpecCache: AsyncTtlCache<Map<string, FeatureSpecSummary | undefined>>;
@@ -45,6 +45,8 @@ export declare class Runtime {
     readonly launchTrees: AsyncTtlCache<RawConfiguration>;
     /** The PCI tab of each server, by locale, solution mode and product. */
     readonly offeredAdapters: AsyncTtlCache<OfferedAdapter[]>;
+    /** Sections DCSC never auto-corrects, by product. */
+    readonly uncorrectedSections: AsyncTtlCache<string[]>;
     constructor(config: Config);
     get locale(): Locale;
     /** Overrides the process locale for subsequent newCtx/launch calls. */
@@ -62,6 +64,11 @@ export declare class Runtime {
     /** The caller's context if it already carries a solution, otherwise one that does. */
     ctxEnsuringSolution(ctx?: RequestCtx): Promise<RequestCtx>;
     solutionModes(ctx: RequestCtx): Promise<SolutionModeInfo[]>;
+    /** Whether a mode is known to lack Auto-Connect and network preferences. Reads what is loaded and never fetches. */
+    lacksNetworkDesign({ solution, locale }: {
+        solution: SolutionContext;
+        locale: Locale;
+    }): Promise<boolean>;
     /** The export types the website offers for a solution mode. */
     defaultExportTypes(solution: SolutionContext): Promise<ExportFileType[]>;
     /** Resolves the solution context, fetching modes if they are not cached. */

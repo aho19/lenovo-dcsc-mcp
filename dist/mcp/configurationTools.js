@@ -1,29 +1,24 @@
 import { z } from 'zod';
 import { configurationRuleVersions, explainConfiguration, } from '../app/configurationView.js';
-import { featureSpecs, findInOtherModes, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
-import { applySelections } from '../app/launch.js';
+import { featureSpecs, smartRecommendations, subTabRecommendations } from '../app/catalog.js';
+import { applySelections, isAutoCorrected, recalculatesHardware, settleConfigurations } from '../app/launch.js';
+import { lookUpOptions, MAX_LOOKUPS } from '../app/optionLookup.js';
 import { assertWorkspaceRevision, linkedGroup } from '../app/serviceHelpers.js';
 import { PAGE_BYTE_BUDGET, RESPONSE_BYTE_BUDGET } from '../config/constants.js';
-import { logger } from '../http/trace.js';
-import { errorMessage } from '../util/coerce.js';
+import { MEMORY_SECTION } from '../domain/autoCorrect.js';
+import { priceBreakdown } from '../domain/priceBreakdown.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
-import { resolveSection, searchFeatures } from '../model/index.js';
-import { projectFeatureDetail, projectOptions, projectResourceTrackers, projectSummary, projectTab, formatConstraints, configurationRuleErrors, } from '../model/project.js';
+import { resolveSection } from '../model/index.js';
+import { projectFeatureDetail, projectResourceTrackers, projectSummary, projectTab, formatConstraints, configurationRuleErrors, } from '../model/project.js';
 import { jsonBytes } from '../util/jsonBytes.js';
-import { requireSession, writeHeader } from './sessionTools.js';
+import { requireSession } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 const MAX_REPORTED_RULE_ERRORS = 5;
 const DROPPED_PARTS = 'DCSC removed priced parts to satisfy its rules. Add back any the user needs in the next call.';
-const MAX_LOOKUPS = 8;
 /** One text, or several to look up in the same call. */
 const lookup = z.union([z.string(), z.array(z.string()).min(1).max(MAX_LOOKUPS)]).optional();
 const expectedRevision = z.number().int().min(1).optional().describe('Workspace revision.');
-function missingPartHint(solutionMode, checkedOtherModes) {
-    return `No option matches every search term in ${solutionMode} mode. ` + (checkedOtherModes
-        ? 'offeredIn lists the other solution modes of this product that have the part: relaunch with that solutionMode. Codes already found stay the same. An empty list means no mode has it.'
-        : 'Other solution modes could not be checked: dcsc_search kind products lists the modes of a product in availableIn.');
-}
 /** Reported with a price when DCSC refused the recalculation that follows a launch. */
 const NOT_RECALCULATED = 'DCSC could not recalculate this launch, so the price and default parts may be wrong. A successful dcsc_configure corrects them.';
 export function registerConfigurationTools(server, service) {
@@ -57,6 +52,9 @@ export function registerConfigurationTools(server, service) {
         }
         if (!args.session)
             throw new Error('session is required.');
+        const readsSelections = args.view !== 'options' || args.filter !== 'all';
+        if (readsSelections)
+            await settleConfigurations(service, args.session);
         const session = requireSession(service, args.session);
         const workspace = service.sessions.getWorkspace(session.workspaceId);
         const header = { revision: workspace.revision };
@@ -82,71 +80,11 @@ export function registerConfigurationTools(server, service) {
                         revision: workspace.revision, index: session.index, tab: args.tab, currency: session.locale.currency,
                     });
                 }
-                const queries = [args.query].flat();
-                const sections = [args.section].flat();
-                if (queries.length > 1 && sections.length > 1)
-                    throw new Error('Pass a list for query or for section, not for both.');
-                const lookups = queries.flatMap((query) => sections.map((wanted) => {
-                    const section = wanted && (resolveSection(session.index, wanted)?.id ?? wanted);
-                    return { query, section, found: searchFeatures(session.index, {
-                            ...(query !== undefined ? { query } : {}),
-                            ...(args.tab !== undefined ? { tab: args.tab } : {}),
-                            ...(section !== undefined ? { section } : {}),
-                            filter,
-                            limit: args.limit,
-                            offset: args.offset,
-                        }) };
-                }));
-                const missing = queries.filter((query) => query !== undefined &&
-                    !searchFeatures(session.index, { query, limit: 1 }).matchedAllTerms);
-                const [specs, elsewhere] = await Promise.all([
-                    fetchSpecs(lookups.flatMap(({ found }) => found.items.map((item) => item.code))),
-                    findInOtherModes(service, session, missing).catch((err) => {
-                        logger().warn({ err: errorMessage(err) }, 'Checking other solution modes failed');
-                        return new Map();
-                    }),
-                ]);
-                const supply = new Map([...specs].map(([code, spec]) => [code, spec.supply]));
-                const list = ({ query, section, found }, maxBytes) => {
-                    const offers = query === undefined ? undefined : elsewhere.get(query);
-                    return projectOptions({
-                        sessionId: session.id,
-                        revision: workspace.revision,
-                        currency: session.locale.currency,
-                        items: found.items,
-                        total: found.total,
-                        offset: found.offset,
-                        limit: found.limit,
-                        index: session.index,
-                        maxBytes,
-                        ...(args.supply ? { supply } : {}),
-                        ...(section !== undefined ? { section } : {}),
-                        ...(query !== undefined ? { query } : {}),
-                        ...(args.tab !== undefined ? { tab: args.tab } : {}),
-                        filter,
-                        ...(offers ? { offeredIn: offers } : {}),
-                    });
-                };
-                const unknownSections = sections.filter((wanted) => wanted !== undefined && !resolveSection(session.index, wanted));
-                const hints = [
-                    ...(missing.length > 0 ? [missingPartHint(session.solution.solutionMode, elsewhere.size > 0)] : []),
-                    ...(unknownSections.length > 0 ? [`This configuration has no section ${unknownSections.join(', ')}: view options with a tab lists them.`] : []),
-                ];
-                const hint = hints.length > 0 ? { hint: hints.join(' ') } : {};
-                if (lookups.length === 1) {
-                    const listed = { ...hint, ...list(lookups[0], PAGE_BYTE_BUDGET) };
-                    return args.view === 'selections' ? { ...listed, totalPrice: configurationListPrice(session.raw), ...recalculationWarning } : listed;
-                }
-                let remaining = PAGE_BYTE_BUDGET;
-                const results = lookups.map((entry, index) => {
-                    const { revision: _revision, currency: _currency, ...listed } = list(entry, Math.floor(remaining / (lookups.length - index)));
-                    const label = queries.length > 1 ? { query: entry.query } : { section: entry.section };
-                    const isOfferedElsewhere = (listed.offeredIn?.length ?? 0) > 0;
-                    const result = isOfferedElsewhere ? { ...label, total: listed.total, offeredIn: listed.offeredIn } : { ...label, ...listed };
-                    remaining -= jsonBytes(result);
-                    return result;
-                });
-                return { ...header, currency: session.locale.currency, ...hint, results };
+                if (args.view === 'options')
+                    return lookUpOptions(service, session, { ...args, filter });
+                const isWholeList = args.offset === 0 && !args.query && !args.section && !args.tab;
+                const price = { totalPrice: configurationListPrice(session.raw), ...(isWholeList ? { priceBreakdown: priceBreakdown(session.raw, session.mode) } : {}) };
+                return { ...price, ...await lookUpOptions(service, session, { ...args, filter }, PAGE_BYTE_BUDGET - jsonBytes(price)), ...recalculationWarning };
             }
             case 'features': {
                 if (!args.codes)
@@ -195,7 +133,7 @@ export function registerConfigurationTools(server, service) {
     server.registerTool('dcsc_configure', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         title: 'Change a configuration',
-        description: 'Applies option changes in one round trip and returns what DCSC refused, replaced or changed by itself (report autoChanges to the user), and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
+        description: 'Applies option changes in one round trip and returns what DCSC refused, replaced or changed by itself (report autoChanges and replaced parts marked auto to the user), and remaining rule errors. Optionally sets the sales quantity, Guided/Expert mode or Auto-Correct for the workspace, or the AI Express / Full Mode switch.',
         inputSchema: {
             session: z.string(),
             changes: z
@@ -219,6 +157,13 @@ export function registerConfigurationTools(server, service) {
             throw new Error('Provide changes, salesQuantity, validationMode, autoCorrect or expressMode.');
         }
         let session = requireSession(service, args.session);
+        // DCSC adds a part at the recalculation of a launch even when that request removes it.
+        const removesPartYetToBeAdded = changes.some(({ code, quantity }) => quantity === 0 && !session.index.selected.has(code));
+        const completesLaunch = !wantsControls && args.expressMode === undefined && !removesPartYetToBeAdded && recalculatesHardware(session, changes);
+        if (!completesLaunch) {
+            await settleConfigurations(service, args.session);
+            session = requireSession(service, args.session);
+        }
         const workspace = service.sessions.getWorkspace(session.workspaceId);
         assertWorkspaceRevision(workspace, args.expectedRevision);
         const ctx = service.newCtx({ locale: session.locale, solution: session.solution });
@@ -227,6 +172,8 @@ export function registerConfigurationTools(server, service) {
             return unit === null ? null : Math.round(unit * (target.raw.quantity ?? 1) * 100) / 100;
         };
         const priceBefore = extendedPrice(session);
+        const { index: startIndex, raw: startRaw } = session;
+        const isFirstPrice = session.raw.awaitsRecalculation === true;
         if (wantsControls) {
             await service.setConfigurationControls(session.id, {
                 validationMode: args.validationMode, autoCorrect: args.autoCorrect,
@@ -241,14 +188,15 @@ export function registerConfigurationTools(server, service) {
             session = await service.setQuantity(session, args.salesQuantity, session.revision);
         }
         let diffResult = {};
-        if (changes.length > 0) {
+        const recalculates = changes.length > 0 || wantsControls || args.expressMode !== undefined;
+        if (recalculates) {
             const beforeIndex = session.index;
-            const beforeRaw = session.raw;
-            const applied = await applySelections(service, session, changes, ctx, args.expectedRevision);
-            const updated = applied.session;
-            session = updated;
+            if (changes.length > 0) {
+                session = (await applySelections(service, session, changes, ctx, args.expectedRevision)).session;
+            }
+            const updated = session;
             const diff = diffConfigurations({
-                beforeIndex, afterIndex: updated.index, beforeRaw, afterRaw: updated.raw,
+                beforeIndex: startIndex, afterIndex: updated.index, beforeRaw: startRaw, afterRaw: updated.raw,
                 currency: updated.locale.currency, requested: new Set(changes.map((c) => c.code)),
             });
             const actualQuantity = (change) => {
@@ -264,12 +212,18 @@ export function registerConfigurationTools(server, service) {
             const autoChanges = Object.fromEntries(Object.entries({
                 added: diff.added.filter(isAuto), removed: diff.removed.filter(isAuto), quantityChanged: diff.quantityChanged.filter(isAuto),
             }).flatMap(([kind, parts]) => parts.length > 0 ? [[kind, parts.map(({ auto: _auto, ...part }) => part)]] : []));
-            const droppedPricedPart = changes.some((change) => change.quantity > 0) && diff.removed.some((part) => isAuto(part) && beforeIndex.byCode.get(part.code)?.some((feature) => feature.selectedQty > 0 && feature.unitPrice > 0));
+            const added = changes.filter((change) => change.quantity > 0);
+            const memory = beforeIndex.sections.find((section) => section.name === MEMORY_SECTION)?.id;
+            const choosesMemory = memory !== undefined && added.some((change) => resolveSection(beforeIndex, change.section)?.id === memory);
+            const droppedPricedPart = added.length > 0 && diff.removed.some((part) => isAuto(part) &&
+                beforeIndex.byCode.get(part.code)?.some((feature) => feature.selectedQty > 0 && feature.unitPrice > 0 &&
+                    !(choosesMemory && feature.section === memory)));
             diffResult = {
-                applied: notApplied.length === 0 && touched,
+                ...(changes.length > 0 ? { applied: notApplied.length === 0 && touched } : {}),
                 ...(notApplied.length > 0 ? {
                     notApplied: notApplied.map((change) => ({ ...change, actual: actualQuantity(change) })),
-                    note: 'DCSC rejected the changes in notApplied. Do not report them as configured.',
+                    note: `DCSC rejected the changes in notApplied. Do not report them as configured.${isAutoCorrected(session) ?
+                        ' Auto-Correct puts back parts the rules need: repeat the change with autoCorrect false to see which rule.' : ''}`,
                 } : {}),
                 ...(diff.replaced.length > 0 ? { replaced: diff.replaced } : {}),
                 ...(Object.keys(autoChanges).length > 0 ? { autoChanges } : {}),
@@ -291,7 +245,9 @@ export function registerConfigurationTools(server, service) {
             ...(args.expressMode !== undefined ? { expressMode: session.reduced.showExpressMode } : {}),
             ...((session.raw.quantity ?? 1) !== 1 ? { quantity: session.raw.quantity, extendedPrice: priceAfter } : {}),
             totalPrice,
-            priceChange: priceBefore === null || priceAfter === null ? null : Math.round((priceAfter - priceBefore) * 100) / 100,
+            ...(isFirstPrice ? {} : {
+                priceChange: priceBefore === null || priceAfter === null ? null : Math.round((priceAfter - priceBefore) * 100) / 100,
+            }),
             currency: session.locale.currency,
             ...diffResult,
         };
@@ -309,31 +265,5 @@ export function registerConfigurationTools(server, service) {
         }
         return response;
     }, 'dcsc_configure failed'));
-    server.registerTool('dcsc_auto_fix', {
-        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-        title: 'Auto-fix rule errors',
-        description: 'Resolves rule validation errors for eligible hardware CTO sections, as the website Auto-fix button does.',
-        inputSchema: {
-            session: z.string(),
-            sections: z.array(z.string()).optional().describe('Section character names to fix, e.g. ["PROCESSOR"]. Defaults to all candidates.'),
-            expectedRevision,
-        },
-    }, async (args) => guard(async () => {
-        const target = requireSession(service, args.session);
-        assertWorkspaceRevision(service.sessions.getWorkspace(target.workspaceId), args.expectedRevision);
-        const report = await service.autoFix(args.session, {
-            sections: args.sections,
-            expectedRevision: target.revision,
-            ctx: service.newCtx(),
-        });
-        return {
-            ...writeHeader(service, args.session),
-            applied: report.result.applied,
-            sectionsChanged: report.result.sectionsChanged,
-            notices: report.result.notices,
-            message: report.result.message,
-            totalPrice: configurationListPrice(report.session.raw),
-        };
-    }, 'dcsc_auto_fix failed'));
 }
 //# sourceMappingURL=configurationTools.js.map

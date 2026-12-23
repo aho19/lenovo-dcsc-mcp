@@ -1,13 +1,13 @@
 import { type NativeManualConnectionRequest } from '../domain/nativeManualCabling.js';
 import { type ManualConnectionEdit } from '../domain/manualCabling.js';
-import { type AutoConnectResult, type AutoConnectSettingsPatch } from '../domain/cabling.js';
+import { type CompletedAutoConnect, type AutoConnectSettingsPatch } from '../domain/cabling.js';
 import { type RequestCtx } from '../http/request.js';
 import type { Runtime } from './runtime.js';
 /**
  * Runs DCSC auto-connect and replaces the workspace cable list with the
  * server's connections. Manual port maps are not invented here.
  */
-export declare function runAutoConnect(rt: Runtime, sessionHandle: string, ctx: RequestCtx, expectedRevision?: number, settings?: AutoConnectSettingsPatch): Promise<AutoConnectResult>;
+export declare function runAutoConnect(rt: Runtime, sessionHandle: string, ctx: RequestCtx, expectedRevision?: number, settings?: AutoConnectSettingsPatch): Promise<CompletedAutoConnect>;
 export declare function inspectManualCabling(rt: Runtime, handle: string, expectedWorkspaceRevision?: number): {
     workspace: string;
     revision: number;
@@ -176,7 +176,6 @@ export declare function applyTopology(rt: Runtime, opts: {
     sessionHandle: string;
     topology: string;
     networkName?: string | undefined;
-    connectorIds?: string[] | undefined;
     ports?: string[] | undefined;
     expectedRevision?: number | undefined;
     autoConnect?: boolean | undefined;
@@ -185,5 +184,5 @@ export declare function applyTopology(rt: Runtime, opts: {
     session: string;
     topology: string;
     selectedTopologies: Record<string, unknown>;
-    autoConnect?: AutoConnectResult | undefined;
+    autoConnect?: CompletedAutoConnect | undefined;
 }>;

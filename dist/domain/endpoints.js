@@ -8,9 +8,6 @@ export function exportZipPath(family) {
 export function racksCustomizePath(family) {
     return `/${family}/racks/customize`;
 }
-export function errorCustomizeWithAutoDerivePath(family) {
-    return `/${family}/errorCustomizeWithAutoDerive`;
-}
 export function exportXlsPath(family) {
     return `/${family}/power/export_xls`;
 }

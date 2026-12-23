@@ -31,7 +31,7 @@ export function registerTools(server, service) {
     registerSessionTools(settled, service);
     registerRackLayoutTools(settled, service);
     registerFabricPowerTools(settled, service);
-    registerConfigurationTools(settled, service);
+    registerConfigurationTools(server, service);
     registerImportExportTools(settled, service);
     registerVlhTools(settled, service);
     registerWizardTools(settled, service);

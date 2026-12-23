@@ -5,7 +5,7 @@ import { applyCatalogChange, reduceConfiguration, } from '../domain/reduce.js';
 import { resolveLinkedCloneGroup } from '../domain/linkedCloneEdit.js';
 import { configurationCloneDependency, readStorageConnectionNetworks } from '../domain/storagePreferences.js';
 import { clearStorageRaidSections, isStorageRaidModeChange, storageWizardSections, } from '../domain/storageWizard.js';
-import { buildIndex, resolveSection, suggestSections } from '../model/index.js';
+import { buildIndex, resolveSection } from '../model/index.js';
 import { SessionConflictError } from '../session/SessionStore.js';
 /** Resolves a configuration handle that belongs to a workspace, or fails with the caller's message. */
 export function requireConfiguration(sessions, handle, message) {
@@ -406,13 +406,17 @@ export function collectReplacedParts(value) {
 export function prepareConfigurationChanges(session, changes) {
     let reduced = reduceConfiguration(session.raw, session.configurationId, hardwareModeFamily(session.mode), session.solution.solutionMode);
     const editKinds = new Set();
+    let hardwareEdit = false;
     let ordinaryStorageEdit = false;
     let raidModeChange = false;
     for (const change of changes) {
         const ref = resolveSection(session.index, change.section);
+        const known = session.index.byCode.get(change.code) ?? [];
         if (!ref) {
-            throw new Error(`Unknown section "${change.section}" for feature ${change.code}. ` +
-                `Candidates: ${suggestSections(session.index, change.section).join('; ')}`);
+            throw new Error(`Unknown section "${change.section}". ` + (known.length > 0
+                ? `${change.code} is in ${known.map((f) => f.section).join(', ')}.`
+                : `This configuration does not offer ${change.code} either: look parts up with dcsc_configuration_get view options, ` +
+                    'or change a software or services basket with dcsc_basket_set.'));
         }
         if (ref.subTab === 'Riser Card' && pciWizardOptions(session.raw).length > 0) {
             throw new Error('Use dcsc_wizard_get and dcsc_wizard_set (wizard "pci") for riser slots on this configuration; ordinary feature edits do not apply native PCI wizard selections.');
@@ -434,7 +438,8 @@ export function prepareConfigurationChanges(session, changes) {
             throw new Error('Send Unconfigured selections in a dcsc_configure call of their own; these are native client-held options and must not be sent through hardware derivation. Load choices with dcsc_launch (mode "unconfigured") first.');
         }
         editKinds.add(tabType === 'software' ? 'software' : 'hardware');
-        const known = session.index.byCode.get(change.code) ?? [];
+        if (tabType !== 'software' && tabType !== 'servicesAndor')
+            hardwareEdit = true;
         if (known.length > 0 && !known.some((f) => f.section === ref.id)) {
             const where = known.map((f) => f.section).join(', ');
             throw new Error(`Feature ${change.code} does not belong to section "${ref.title}" (${ref.id}). ` +
@@ -447,7 +452,7 @@ export function prepareConfigurationChanges(session, changes) {
         });
     }
     if (editKinds.size > 1)
-        throw new Error('Apply software edits separately from hardware/service edits so DCSC receives the correct editing context.');
+        throw new Error('Linked copies take software changes in a dcsc_configure call of their own, apart from hardware and services.');
     if (raidModeChange)
         reduced.sections = clearStorageRaidSections(session.raw, reduced.sections);
     if (ordinaryStorageEdit)
@@ -459,6 +464,6 @@ export function prepareConfigurationChanges(session, changes) {
         selectedTopologies: {},
         nodeRole: '',
     };
-    return { reduced: reducedForDerive, softwareEdit: editKinds.has('software') };
+    return { reduced: reducedForDerive, softwareEdit: editKinds.has('software'), hardwareEdit };
 }
 //# sourceMappingURL=serviceHelpers.js.map

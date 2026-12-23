@@ -54,13 +54,4 @@ export const SolutionModeSchema = z
 })
     .passthrough();
 export const SolutionModesSchema = z.array(SolutionModeSchema);
-export const LocaleEntrySchema = z
-    .object({
-    country: z.string().nullish(),
-    countryName: z.string().nullish(),
-    geo: z.string().nullish(),
-    language: z.string().nullish(),
-    currency: z.string().nullish(),
-})
-    .passthrough();
 //# sourceMappingURL=catalog.js.map

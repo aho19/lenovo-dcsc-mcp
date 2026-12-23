@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { browseNetwork, NETWORK_COLLECTIONS, setNetwork } from '../app/network.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+import { summariseAutoConnect } from '../domain/cabling.js';
 import { cablingDiagnostics } from '../domain/cablingDiagnostics.js';
 import { EXISTING_CUSTOMER_SWITCH_ID } from '../domain/networkPreferences.js';
 import { jsonBytes } from '../util/jsonBytes.js';
@@ -30,7 +31,7 @@ export function projectAutoConnectToolResult(workspace, result) {
         session: workspace.id,
         revision: workspace.revision,
         settings,
-        connectionCount: result.connections.length,
+        ...summariseAutoConnect(result),
         ...(connections.length > 0 ? { connections } : {}),
         ...(networksWithoutConnections.length > 0 ? { networksWithoutConnections,
             note: 'Check P2P settings, network assignments, compatible ports and placement for these networks; DCSC may also be unable to cable them.' } : {}),
@@ -113,9 +114,8 @@ const networkChangeSchema = z.discriminatedUnion('kind', [
         kind: z.literal('topology'),
         topology: z.string().describe('Topology shortName, e.g. "IB_XDR".'),
         networkName: z.string().optional().describe('Network name or ID; required when the topology does not identify one.'),
-        connectorIds: z.array(z.string()).optional().describe('[] clears this network\'s ports.'),
-        ports: z.array(z.string()).optional().describe('Exact port selectors; [] clears this network\'s ports.'),
-        autoConnect: z.boolean().optional().default(true).describe('Run Auto-Connect afterwards when racks exist.'),
+        ports: z.array(z.string()).optional().describe('Connector IDs or ports such as "RJ45:1"; [] clears this network\'s ports.'),
+        autoConnect: z.boolean().optional().describe('Run Auto-Connect afterwards when racks exist. Default true with networkDesign.'),
     }),
     z.object({ kind: z.literal('nodeRole'), role: z.string().describe('From the nodeRoles collection, e.g. "Compute".') }),
     z.object({
@@ -128,14 +128,14 @@ export function registerFabricPowerTools(server, service) {
     server.registerTool('dcsc_auto_connect', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         title: 'Auto-Connect',
-        description: 'Runs Auto-Connect to generate the workspace cabling, optionally updating the Automated Rack PDU, Switch and P2P settings.',
+        description: 'Runs Auto-Connect: adds the PDUs and switches of the network preferences and rebuilds every cable of the workspace.',
         inputSchema: {
             session: z.string().describe('Workspace or configuration handle.'),
             expectedRevision: z.number().int().min(1).optional().describe('Workspace revision.'),
             settings: z.object({
-                autoAddPDU: z.boolean().optional().describe('Automatically add rack PDUs.'),
-                autoAddSwitch: z.boolean().optional().describe('Automatically add switches for the network preferences.'),
-                p2pCabling: z.boolean().optional().describe('Enable point-to-point cabling.'),
+                autoAddPDU: z.boolean().optional(),
+                autoAddSwitch: z.boolean().optional(),
+                p2pCabling: z.boolean().optional(),
             }).strict().optional().describe('Omitted fields keep the saved setting.'),
         },
     }, async (args) => guard(async () => {
@@ -145,13 +145,13 @@ export function registerFabricPowerTools(server, service) {
     server.registerTool('dcsc_network_get', {
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
         title: 'Network tab',
-        description: 'Browses the network catalog (topologies, devices, network types, cables, node roles, storage controllers and switches) and the connectors of a topology.',
+        description: 'Lists one collection of the network catalog, or the connectors of a topology.',
         inputSchema: {
             session: z.string().optional().describe('Workspace or configuration whose locale and solution apply.'),
             solutionMode: z.string().optional(),
             collection: z.enum(NETWORK_COLLECTIONS).default('topologies'),
             topology: z.string().optional().describe('shortName; required for connectors, which needs a configuration session.'),
-            optionId: z.string().optional(),
+            query: z.string().optional().describe('Words or an ID, e.g. "SN2201".'),
             fields: z.array(z.string()).optional().describe('Top-level fields to return, plus id.'),
             offset: z.number().int().min(0).default(0),
             limit: z.number().int().min(1).max(100).default(20),

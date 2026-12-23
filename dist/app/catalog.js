@@ -1,4 +1,5 @@
 import { browseCatalog, searchCatalogPage } from '../domain/catalog.js';
+import { lacksNetworkDesign } from '../domain/context.js';
 import { querySids } from '../domain/configId.js';
 import { queryDiscoveryHelper } from '../domain/discoveryHelpers.js';
 import { fetchUpstreamFeatureDetails, summarizeFeatureSpec } from '../domain/featureDetails.js';
@@ -55,7 +56,7 @@ export async function settingsGet(rt, args) {
         };
     }
     return { locale: rt.locale, withdrawnSince: rt.withdrawnSince ?? null,
-        solutionModes: modes.map(({ mode, description }) => ({ mode, description })), ...(locales ? { locales } : {}) };
+        solutionModes: modes.map(info => ({ mode: info.mode, description: info.description, networkDesign: !lacksNetworkDesign(info) })), ...(locales ? { locales } : {}) };
 }
 const WITHDRAWN_SINCE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
 export async function settingsSet(rt, args) {
@@ -292,6 +293,8 @@ const DISCOVERY_ACTIONS = {
     displayOrders: 'displayOrders',
     staticFeatures: 'staticFeatures',
 };
+/** "Servers" > "Rack Server". DCSC answers a product list request for anything deeper with HTTP 500. */
+const SUB_CATEGORY_DEPTH = 2;
 export async function categoryInfo(rt, args) {
     const { path, offset, limit, ...query } = args;
     const paging = { path, offset, limit };
@@ -308,8 +311,13 @@ export async function categoryInfo(rt, args) {
         };
         return boundedRaw('dcsc_category', { ...query, ...(limit !== undefined ? { limit } : {}) }, trimmed, paging);
     }
-    if (args.kind === 'conditions' || args.kind === 'products')
-        requireArg(args.categoryId, 'categoryId', args.kind);
+    if (args.kind === 'conditions' || args.kind === 'products') {
+        const [, ...categoryPath] = requireArg(args.categoryId, 'categoryId', args.kind).split('@');
+        if (args.kind === 'products' && categoryPath.length > SUB_CATEGORY_DEPTH) {
+            throw new Error(`products lists a sub-category, and ${args.categoryId} is one product family. ` +
+                `For its products call dcsc_search with kind "tree" and categoryPath ${JSON.stringify(categoryPath)}.`);
+        }
+    }
     if (args.kind === 'productFunctions' || args.kind === 'displayOrders' || args.kind === 'staticFeatures')
         requireArg(args.ctoCode, 'ctoCode', args.kind);
     if (args.kind === 'staticFeatures')

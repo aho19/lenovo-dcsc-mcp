@@ -9,6 +9,8 @@ import { RequestBudget, Semaphore, TokenBucket, sleep } from './resilience/pacer
 import { backoffDelay, isRetryableTransportError, shouldRetry } from './resilience/retry.js';
 import { WafGate } from './resilience/waf.js';
 import { childLogger, logger } from './trace.js';
+/** How often a request looks again while another one probes whether DCSC has recovered. */
+const PROBE_POLL_MS = 250;
 /**
  * The single chokepoint for all DCSC traffic.
  *
@@ -84,7 +86,6 @@ export class DcscHttpClient {
         const { maxAttempts } = this.config.retry;
         let lastError;
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-            this.#guardGates(input);
             if (input.ctx.budget && !input.ctx.budget.tryConsume()) {
                 throw new DcscBudgetExceededError({
                     endpoint: input.endpoint,
@@ -94,6 +95,7 @@ export class DcscHttpClient {
                 });
             }
             await this.#bucket.take();
+            await this.#passGates(input);
             try {
                 const res = await this.#execute(input, timeoutClass, attempt);
                 this.#breaker.recordSuccess();
@@ -125,8 +127,25 @@ export class DcscHttpClient {
                 userMessage: 'DCSC request failed after all retry attempts.',
             });
     }
-    /** WAF cooldown and circuit breaker are checked before every attempt. */
-    #guardGates(input) {
+    /**
+     * Checked before every attempt. The breaker's first pause is waited out here: a caller cannot sleep, so told to
+     * retry later it only asks again at once. A longer outage and a WAF cooldown are reported instead.
+     */
+    async #passGates(input) {
+        this.#assertNoWafCooldown(input);
+        while (!this.#breaker.canPass()) {
+            if (this.#breaker.stillFailing) {
+                throw new DcscError('server', {
+                    endpoint: input.endpoint,
+                    corrId: input.ctx.corrId,
+                    userMessage: 'DCSC keeps failing, so requests to it are paused. Tell the user; trying again at once does not help.',
+                });
+            }
+            await sleep(Math.max(PROBE_POLL_MS, this.#breaker.msUntilClose()), input.ctx.signal);
+            this.#assertNoWafCooldown(input);
+        }
+    }
+    #assertNoWafCooldown(input) {
         const cooldown = this.#waf.remainingMs();
         if (cooldown > 0) {
             throw new DcscThrottledError({
@@ -135,15 +154,6 @@ export class DcscHttpClient {
                 retryAfterMs: cooldown,
                 userMessage: `DCSC has flagged this client and we are backing off. ` +
                     `Retry in about ${Math.ceil(cooldown / 60_000)} minute(s).`,
-            });
-        }
-        if (!this.#breaker.canPass()) {
-            const wait = this.#breaker.msUntilClose();
-            throw new DcscError('server', {
-                endpoint: input.endpoint,
-                corrId: input.ctx.corrId,
-                userMessage: `DCSC requests are paused by the circuit breaker after repeated failures. ` +
-                    `Retry in about ${Math.ceil(wait / 1000)}s.`,
             });
         }
     }

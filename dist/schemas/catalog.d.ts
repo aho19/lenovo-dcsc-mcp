@@ -56,10 +56,3 @@ export declare const SolutionModesSchema: z.ZodArray<z.ZodObject<{
     masterSlices: z.ZodOptional<z.ZodNullable<z.ZodArray<z.ZodString>>>;
     description: z.ZodOptional<z.ZodNullable<z.ZodString>>;
 }, z.core.$loose>>;
-export declare const LocaleEntrySchema: z.ZodObject<{
-    country: z.ZodOptional<z.ZodNullable<z.ZodString>>;
-    countryName: z.ZodOptional<z.ZodNullable<z.ZodString>>;
-    geo: z.ZodOptional<z.ZodNullable<z.ZodString>>;
-    language: z.ZodOptional<z.ZodNullable<z.ZodString>>;
-    currency: z.ZodOptional<z.ZodNullable<z.ZodString>>;
-}, z.core.$loose>;

@@ -1,7 +1,7 @@
 import type { FabricOptions, NetworkType } from './fabric.js';
 import { type Obj } from '../util/coerce.js';
 export interface ConnectorChoice {
-    /** Stable key accepted by `connectorIds`. */
+    /** Stable key accepted by `ports`. */
     id: string;
     port: string;
     portNumber: string;
@@ -13,9 +13,7 @@ export interface TopologySelectionInput {
     topology: string;
     /** A network-type stable ID or name. Required when several networks are eligible. */
     networkName?: string | undefined;
-    /** Stable IDs returned by `listTopologyConnectors`. */
-    connectorIds?: readonly string[] | undefined;
-    /** Port number, port name, or `port:portNumber`. Each value must identify one connector. */
+    /** Connector ID, port number, port name, or `port:portNumber`. Each value must identify one connector. */
     ports?: readonly string[] | undefined;
 }
 export interface WorkspaceNetworkSelection {

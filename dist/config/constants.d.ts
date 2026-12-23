@@ -60,7 +60,6 @@ export declare const REQUIRED_HEADERS: Readonly<Record<string, string>>;
  * verified 2026-08-07
  */
 export declare const REQUIRED_QUERY_PARAMS: readonly ['country_or_region', 'geo', 'language', 'currency', 'solutionMode', 'masterSlices', '_request'];
-export type RequiredQueryParam = (typeof REQUIRED_QUERY_PARAMS)[number];
 /** The SPA appends this to every request; some endpoints behave differently without it. */
 export declare const REQUEST_SOURCE = "web";
 /**
@@ -93,3 +92,5 @@ export declare const RESPONSE_BYTE_BUDGET = 8000;
 export declare const RESPONSE_ENVELOPE_RESERVE_BYTES = 1000;
 /** Budget for the payload that pagers and projections trim to fit. */
 export declare const PAGE_BYTE_BUDGET: number;
+/** Product types that are servers one configures part by part. */
+export declare const SERVER_TYPES: ReadonlySet<string>;

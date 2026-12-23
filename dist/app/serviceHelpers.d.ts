@@ -114,4 +114,5 @@ export declare function prepareConfigurationChanges(session: ConfigSession, chan
 }>): {
     reduced: ReducedConfiguration;
     softwareEdit: boolean;
+    hardwareEdit: boolean;
 };

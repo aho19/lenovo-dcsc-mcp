@@ -151,7 +151,7 @@ export function projectSummary(opts) {
         quantity,
         priceType: 'LIST',
         tabs: index.tabs,
-        ...(raw.awaitsRecalculation ? { note: 'DCSC is still pricing this launch. The next call that reads or changes it has the price.' } : {
+        ...(raw.awaitsRecalculation ? { note: 'DCSC prices a launch with the next call that changes it or reads more than its options.' } : {
             totalPrice,
             ...(quantity > 1 ? { extendedPrice: totalPrice === null ? null : round(totalPrice * quantity) } : {}),
             constraints: formatConstraints(projectConstraints(raw)),

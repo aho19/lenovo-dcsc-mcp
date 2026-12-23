@@ -40,8 +40,6 @@ export declare function buildIndex(raw: RawConfiguration): ConfigIndex;
  * Matching is case-insensitive and, for ids, punctuation-insensitive.
  */
 export declare function resolveSection(index: ConfigIndex, identifier: string): SectionRef | undefined;
-/** Section identifiers to offer back when resolution fails. */
-export declare function suggestSections(index: ConfigIndex, identifier: string, limit?: number): string[];
 export interface FeatureSearchOptions {
     query?: string | undefined;
     tab?: string | undefined;

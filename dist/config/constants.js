@@ -112,4 +112,6 @@ export const RESPONSE_BYTE_BUDGET = 8000;
 export const RESPONSE_ENVELOPE_RESERVE_BYTES = 1000;
 /** Budget for the payload that pagers and projections trim to fit. */
 export const PAGE_BYTE_BUDGET = RESPONSE_BYTE_BUDGET - RESPONSE_ENVELOPE_RESERVE_BYTES;
+/** Product types that are servers one configures part by part. */
+export const SERVER_TYPES = new Set(['server', 'node']);
 //# sourceMappingURL=constants.js.map

@@ -18,5 +18,8 @@ export interface AutoDerivedSelectionProjection {
  * marks the exact existing section result as derived before its next export.
  * Unknown, invalid, overridden, cross-configuration, and unmatched records are
  * retained but never used to invent a selection.
+ *
+ * Only unselectable sections are marked: autoDerive drops a selectable part sent
+ * as derived and, because the record says it was already added, never restores it.
  */
 export declare function projectAutoDerivedSelections(source: RawConfiguration, recordsValue: unknown): AutoDerivedSelectionProjection;

@@ -227,11 +227,14 @@ async function acceptImportPayload(rt, raw, opts) {
     const reduceMode = hardwareModeFamily(mode);
     const inputs = configurations.map((raw) => {
         const configurationId = raw.id || newConfigurationId(ctx.locale.country);
+        const reduced = reduceConfiguration(raw, configurationId, reduceMode, solution.solutionMode);
         return {
             primed: true,
             configurable: (raw.tabs ?? []).some((tab) => (tab.subTabs ?? []).some((subTab) => (subTab.sections?.length ?? 0) > 0)),
             locale: ctx.locale, solution, mode, raw, configurationId,
-            reduced: reduceConfiguration(raw, configurationId, reduceMode, solution.solutionMode),
+            reduced,
+            intents: [{ at: Date.now(), imported: true, changes: reduced.sections.filter(({ type }) => type === 'hardware')
+                        .flatMap(({ name, results }) => results.map(({ code, quantity }) => ({ section: name, code, quantity }))) }],
         };
     });
     const result = await rt.sessions.createManyAtomic(inputs, {

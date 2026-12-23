@@ -1,6 +1,6 @@
 import { downloadReferenceSolutionArtifact, referenceSolutions, launchReferenceSolution, customizeSid, importConfig, exportZip, summaryInsights, exportPowerReport, shareUrlFields } from '../app/importExport.js';
 import { modesContaining, launch, configure, loadUnconfigured, setUnconfigured, setConfigurationControls, setExpressMode, setQuantity, undo, closeSession } from '../app/launch.js';
-import { inspectAutoFix, autoFix, validate, validationJobs, diffSessions } from '../app/validation.js';
+import { validate, validationJobs, diffSessions } from '../app/validation.js';
 import { inspectStorageWizard, setStorageWizard, inspectPciWizard, setPciWizard, inspectWorkspacePowerControls, setPowerControls, placeStorageNetwork, openStorageController, openStorageSwitch, assignStorageNetwork, addStorageNetwork, editStorageNetwork, reconfigureStorageNetwork, setNetworkPreferences } from '../app/storage.js';
 import { assertTrustedWorkspace, proposeReconciliation, reconciliationProposal, acceptReconciliation } from '../app/reconciliation.js';
 import { scaleOut, addRack, addHardware, changeRackModel, placeInRack, placeManyInRack, editLayout, placeOnFloor, setFloorPreferences, setLayoutControls, setRackItemColor, setRackLock, setRackQuantity, copyRackItem, cloneConfiguration, configurePdu } from '../app/rack.js';
@@ -64,12 +64,6 @@ export class DcscService extends Runtime {
     }
     closeSession(...args) {
         return closeSession(this, ...args);
-    }
-    inspectAutoFix(...args) {
-        return inspectAutoFix(this, ...args);
-    }
-    autoFix(...args) {
-        return autoFix(this, ...args);
     }
     validate(...args) {
         return validate(this, ...args);

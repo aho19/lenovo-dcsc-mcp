@@ -23,4 +23,3 @@ export declare function inspectBaskets(rt: Runtime, request: {
     offset: number;
     limit: number;
 }): Record<string, unknown>;
-export declare function assertCurrentWorkspaceRevision(rt: Runtime, handle: string, expected: number | undefined): WorkspaceSession;

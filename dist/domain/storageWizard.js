@@ -28,6 +28,12 @@ export function storageWizardOption(raw) {
         throw new Error('Configuration has ambiguous active storage wizard options.');
     return active[0] ?? { activate: false, userSelected: false };
 }
+/** The parts an option selects, as changes the user made. */
+export function storageWizardParts(option) {
+    return rows(option?.['storageWizardTargetGroups']).flatMap(group => rows(group['features']))
+        .filter(feature => Number(feature['defaultValue']) > 0)
+        .map(feature => ({ section: String(feature['characterName']), code: String(feature['featureCode']), quantity: Number(feature['defaultValue']) }));
+}
 export function stageStorageWizardChange(raw, change) {
     const options = storageWizardOptions(raw);
     if (change.optionId === null) {

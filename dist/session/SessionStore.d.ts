@@ -5,7 +5,7 @@ import type { RackObject, RackSummary } from '../domain/rack.js';
 import { type ReconciliationProposal } from '../domain/reconciliation.js';
 import { type ReducedConfiguration } from '../domain/reduce.js';
 import { type ValidationJob } from '../domain/validationJobs.js';
-import type { CableLink, ConfigSession, FloorItem, PduSelection, WorkspaceSession } from '../model/session.js';
+import type { CableLink, ConfigIntent, ConfigSession, FloorItem, PduSelection, WorkspaceSession } from '../model/session.js';
 import type { RawConfiguration } from '../model/types.js';
 import { type PersistenceFailureContext } from '../http/persistenceError.js';
 import { stageConfiguration, trimHistoryToBudget, WORKSPACE_HISTORY_BYTE_BUDGET } from './sessionSnapshots.js';
@@ -21,6 +21,8 @@ export interface CreateSessionInput {
     reduced: ReducedConfiguration;
     primed: boolean;
     configurable?: boolean | undefined;
+    /** Parts already asked for before the session opened, as in an imported file. */
+    intents?: ConfigIntent[] | undefined;
     label?: string | undefined;
     workspaceId?: string | undefined;
 }

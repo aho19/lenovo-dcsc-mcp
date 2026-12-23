@@ -1,4 +1,4 @@
-import { invalidateConnectionGraph } from '../domain/cabling.js';
+import { invalidateConnectionGraph, summariseAutoConnect } from '../domain/cabling.js';
 import { listNetworkLeafCablingChoices, listTopologyConnectors } from '../domain/networkPreferences.js';
 import { listStorageExpansions } from '../domain/storagePreferences.js';
 import { workspaceNetworkTypes } from '../domain/workspaceNetworkPreferences.js';
@@ -6,6 +6,7 @@ import { projectCatalogPage } from '../model/catalogPage.js';
 import { applyTopology } from './cabling.js';
 import { workspaceId } from './runtime.js';
 import { setNetworkPreferences } from './storage.js';
+import { requireNetworkDesign } from './workspaceRefresh.js';
 export const NETWORK_COLLECTIONS = ['topologies', 'networkDevices', 'networkTypes', 'cables', 'selectedServices',
     'nodeRoles', 'storageSwitches', 'storageControllers', 'leafNodeCabling', 'connectors'];
 /** The one configuration a handle designates; a workspace handle qualifies only when it holds exactly one. */
@@ -21,6 +22,7 @@ export function requireSingleConfiguration(rt, handle) {
     throw new Error(`Workspace ${handle} contains ${sessions.length} configurations, so the target is ambiguous. ` +
         `Pass one configuration session ID: ${sessions.map(session => session.id).join(', ')}.`);
 }
+const valuesText = (value) => typeof value === 'object' && value !== null ? Object.values(value).map(valuesText).join(' ') : String(value);
 export async function browseNetwork(rt, query) {
     const workspace = query.session ? rt.sessions.getWorkspace(query.session) : undefined;
     if (query.session && !workspace)
@@ -44,22 +46,23 @@ export async function browseNetwork(rt, query) {
     else {
         all = (fabric[query.collection] ?? []);
     }
-    const selected = query.optionId ? all.filter(item => item.id === query.optionId) : all;
-    if (query.optionId && selected.length === 0)
-        throw new Error('Unknown optionId in this network collection.');
+    const words = query.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+    const withId = all.filter(item => item.id === query.query);
+    const selected = withId.length > 0 ? withId
+        : all.filter(item => words.every(word => valuesText(item).toLowerCase().includes(word)));
     const items = selected.map(item => query.fields
         ? Object.fromEntries(Object.entries(item).filter(([key]) => key === 'id' || query.fields.includes(key)))
         : { ...item });
     return projectCatalogPage({
         tool: 'dcsc_network_get', collection: 'items', context: ctx.locale,
         arguments: { session: query.session, solutionMode: solution.solutionMode, collection: query.collection,
-            topology: query.topology, optionId: query.optionId, fields: query.fields },
-        offset: query.optionId && query.path === undefined ? 0 : query.offset, limit: query.limit, path: query.path,
+            topology: query.topology, query: query.query, fields: query.fields },
+        offset: query.offset, limit: query.limit, path: query.path,
         expectedCatalogFingerprint: query.expectedCatalogFingerprint, items,
         base: { ...(query.session ? { session: query.session } : {}),
             ...(workspace ? { revision: workspace.revision } : {}),
             solutionMode: solution.solutionMode, currency: ctx.locale.currency,
-            collection: query.collection, total: all.length },
+            collection: query.collection, total: selected.length },
     });
 }
 async function setNodeRole(rt, session, role, expectedRevision) {
@@ -87,6 +90,7 @@ export async function setNetwork(rt, handle, change, expectedRevision) {
         const workspace = rt.sessions.getWorkspace(handle);
         if (!workspace)
             throw new Error(`Workspace ${handle} not found. Use dcsc_session_list to see open sessions.`);
+        await requireNetworkDesign(rt, workspace);
         const { workspace: _workspace, revision: _revision, ...result } = await setNetworkPreferences(rt, handle, {
             selections: change.selections, expectedRevision, autoConnect: change.autoConnect ?? false,
             ctx: rt.newCtx({ locale: workspace.locale, solution: workspace.solution })
@@ -100,12 +104,11 @@ export async function setNetwork(rt, handle, change, expectedRevision) {
         }
         else {
             const result = await applyTopology(rt, { sessionHandle: session.id, topology: change.topology,
-                networkName: change.networkName, connectorIds: change.connectorIds, ports: change.ports,
-                expectedRevision, autoConnect: change.autoConnect ?? true,
+                networkName: change.networkName, ports: change.ports,
+                expectedRevision, autoConnect: change.autoConnect ?? !await rt.lacksNetworkDesign(session),
                 ctx: rt.newCtx({ locale: session.locale, solution: session.solution }) });
             outcome = { topology: result.topology, selectedTopologies: result.selectedTopologies,
-                ...(result.autoConnect ? { autoConnect: { connectionCount: result.autoConnect.connections.length,
-                        messages: result.autoConnect.messages } } : {}) };
+                ...(result.autoConnect ? { autoConnect: { ...summariseAutoConnect(result.autoConnect), messages: result.autoConnect.messages } } : {}) };
         }
     }
     const workspace = rt.sessions.getWorkspace(handle);
