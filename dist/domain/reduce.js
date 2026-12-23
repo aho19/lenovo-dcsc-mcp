@@ -762,6 +762,26 @@ function groupLooseCloneItems(items, colors, ungroupedIds = new Set()) {
     });
 }
 /**
+ * The website imports an unracked quantity-N line as N physical copies, one per
+ * originalId. With fewer ids than units, /racks/customize answers 500 and the
+ * CFXML opens as an empty Summary page. Outside General Purpose each copy also
+ * needs its own configuration (see toggle7116On).
+ */
+function expandUnrackedUnits(input) {
+    const { id, quantity, record, exportConfig } = input;
+    const ids = Array.from({ length: Math.max(1, quantity) }, (_, i) => i === 0 ? id : `${id}__clone_${i}`);
+    return {
+        ids,
+        records: ids.map(unitId => ({ ...structuredClone(record), id: unitId, quantity: 1, originalIds: [unitId] })),
+        configurations: ids.length === 1 || input.solutionMode === 'General Purpose'
+            ? [exportConfig]
+            : ids.map(unitId => ({
+                ...(unitId === id ? exportConfig : cloneConfigurationRaw(exportConfig, id, unitId)),
+                quantity: 1,
+            })),
+    };
+}
+/**
  * Builds the `data` field of the export form POST.
  * Supports single configuration or full WorkspaceSession with racks & cabling.
  */
@@ -872,39 +892,28 @@ export function buildExportData(opts) {
                 : undefined;
             const singletonQuantity = singleton?.raw.quantity ?? 1;
             if (singleton && singletonQuantity > 1) {
-                const syntheticIds = Array.from({ length: singletonQuantity - 1 }, (_, i) => `${singleton.configurationId}__clone_${i + 1}`);
-                const expandedOriginalIds = [singleton.configurationId, ...syntheticIds];
+                const rootConfig = exportConfigs[configs.indexOf(singleton)];
+                const rootRecord = nonRackData.find(r => r['id'] === singleton.configurationId);
+                const units = expandUnrackedUnits({
+                    id: singleton.configurationId,
+                    quantity: singletonQuantity,
+                    record: rootRecord ?? buildPlacement(singleton.configurationId, singleton.reduced.sliceCtoCode, 1, rootConfig.slice ?? 'GP'),
+                    exportConfig: rootConfig,
+                    solutionMode: opts.solution.solutionMode,
+                });
+                const expandedOriginalIds = units.ids;
                 item['quantity'] = singletonQuantity;
                 item['originalIds'] = expandedOriginalIds;
-                const rootRecord = nonRackData.find(r => r['id'] === singleton.configurationId);
-                if (rootRecord) {
-                    rootRecord['quantity'] = 1;
-                    rootRecord['originalIds'] = [singleton.configurationId];
-                }
-                const slice = exportConfigs[configs.indexOf(singleton)]?.slice ?? 'GP';
-                for (const cloneId of syntheticIds) {
-                    const clonedPlacement = rootRecord
-                        ? { ...structuredClone(rootRecord), id: cloneId, quantity: 1, originalIds: [cloneId] }
-                        : buildPlacement(cloneId, singleton.reduced.sliceCtoCode, 1, slice);
-                    if (!rootRecord)
-                        clonedPlacement['originalIds'] = [cloneId];
-                    nonRackData.push(clonedPlacement);
-                }
+                if (rootRecord)
+                    Object.assign(rootRecord, units.records[0]);
+                nonRackData.push(...units.records.slice(1));
                 cloneDependency[singleton.configurationId] = expandedOriginalIds;
                 const existingColor = exportCloneDependencyColor[singleton.configurationId];
                 exportCloneDependencyColor[singleton.configurationId] = existingColor
                     ? { ...existingColor, root: singleton.configurationId, dependBy: expandedOriginalIds }
                     : createCloneDependencyColor(singleton.configurationId, expandedOriginalIds);
-                if (opts.solution.solutionMode !== 'General Purpose') {
-                    const rootConfig = exportConfigs[configs.indexOf(singleton)];
-                    if (rootConfig)
-                        rootConfig['quantity'] = 1;
-                    for (const cloneId of syntheticIds) {
-                        const clonedRaw = cloneConfigurationRaw(singleton.raw, singleton.configurationId, cloneId);
-                        clonedRaw.quantity = 1;
-                        exportConfigs.push(buildExportConfiguration(reduceConfiguration(clonedRaw, cloneId, hardwareModeFamily(singleton.mode), opts.solution.solutionMode), clonedRaw));
-                    }
-                }
+                Object.assign(rootConfig, units.configurations[0]);
+                exportConfigs.push(...units.configurations.slice(1));
                 return {
                     ...hierarchy,
                     quantity: singletonQuantity,
@@ -1021,17 +1030,21 @@ export function buildExportData(opts) {
     const quantity = raw.quantity ?? 1;
     const exportConfig = buildExportConfiguration(config, raw);
     const placement = opts.placement ?? buildPlacement(id, config.sliceCtoCode, quantity, exportConfig.slice);
+    const units = quantity > 1
+        ? expandUnrackedUnits({ id, quantity, record: placement, exportConfig, solutionMode: opts.solution.solutionMode })
+        : { ids: [id], records: [structuredClone(placement)], configurations: [exportConfig] };
     return {
         toggle7116On: opts.solution.solutionMode !== 'General Purpose',
         workspace: {
             rackArea: [],
-            nonRackArea: [{ ...buildItemHierarchy(placement), quantity }],
+            nonRackArea: [{ ...buildItemHierarchy(placement), quantity, originalIds: units.ids }],
             floorItems: [],
             cloneRackMapping: {},
         },
-        configurations: [exportConfig],
+        configurations: units.configurations,
         crnId: '',
-        cloneDependencyColor: {},
+        cloneDependencyColor: quantity > 1
+            ? { [id]: { ...createCloneDependencyColor(id, units.ids), root: id } } : {},
         virtualContainerIdMapping: {},
         virtualContainerRule2ConfigMapping: {},
         virtualContainerInvalidRuleIdMapping: {},
@@ -1041,10 +1054,10 @@ export function buildExportData(opts) {
             requiredSections: null,
         },
         workspaceInformation: {
-            configurations: [exportConfig],
+            configurations: units.configurations,
             rackData: [],
-            nonRackData: [structuredClone(placement)],
-            cloneDependency: { [id]: [id] },
+            nonRackData: units.records,
+            cloneDependency: { [id]: units.ids },
             nonRackVirtualData: [],
             rackVirtualData: [],
         },
