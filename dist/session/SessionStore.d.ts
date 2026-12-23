@@ -85,9 +85,19 @@ export interface WorkspaceIndexEntry {
     lastAccessAt: number;
     configurationIds: string[];
 }
-/** Receives only the workspaces that changed or were removed, plus the index after the change. */
-export type PersistenceWriter = (changedWorkspaces: readonly WorkspaceSession[], removedWorkspaceIds: readonly string[], indexAfterChange: readonly WorkspaceIndexEntry[]) => void | Promise<void>;
-export type WorkspaceHydrator = (workspaceId: string) => void;
+/** Receives only the workspaces that changed or were removed. Passes its write to save while no other client can save. */
+export type PersistenceWriter = (changedWorkspaces: readonly WorkspaceSession[], removedWorkspaceIds: readonly string[], save: (write: () => void) => void) => void | Promise<void>;
+/** The saved workspaces, which every client on the machine shares. */
+export interface WorkspaceFiles {
+    scan(): WorkspaceIndexEntry[];
+    /** Restores the workspace into the store and returns the version it read. */
+    hydrate(workspaceId: string): string | undefined;
+    /** Changes whenever the saved workspace is rewritten; undefined when there is none. */
+    version(workspaceId: string): string | undefined;
+}
+export declare class ChangedElsewhereError extends Error {
+    constructor(workspaceId: string);
+}
 export declare class SessionConflictError extends Error {
     readonly expectedRevision: number;
     readonly actualRevision: number;
@@ -131,9 +141,7 @@ export declare class SessionStore {
     constructor(maxSessions?: number);
     setPersistenceWriter(writer: PersistenceWriter | undefined): void;
     /** Registers persisted workspaces that are parsed and restored on first access. */
-    registerUnloaded(entries: readonly WorkspaceIndexEntry[], hydrate: WorkspaceHydrator): void;
-    /** Index of every known workspace, loaded or not. */
-    workspaceIndex(): WorkspaceIndexEntry[];
+    registerUnloaded(entries: readonly WorkspaceIndexEntry[], files: WorkspaceFiles): void;
     get lastRestoreReport(): RestoreReport;
     /** Adds persistence-layer diagnostics that can occur before workspace restore. */
     recordRestoreDiagnostics(diagnostics: RestoreDiagnostics): void;

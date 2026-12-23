@@ -25,12 +25,11 @@ class Mutex {
         return this.#tail.then(() => undefined);
     }
 }
-function indexEntryOf(workspace) {
-    return {
-        id: workspace.id,
-        lastAccessAt: workspace.lastAccessAt,
-        configurationIds: [...workspace.configurations.keys()],
-    };
+export class ChangedElsewhereError extends Error {
+    constructor(workspaceId) {
+        super(`Workspace ${workspaceId} was changed by another client during this call, so nothing was saved. Read it again, then retry.`);
+        this.name = 'ChangedElsewhereError';
+    }
 }
 export class SessionConflictError extends Error {
     expectedRevision;
@@ -53,7 +52,11 @@ export class SessionStore {
     #persistenceMutex = new Mutex();
     #unloaded = new Map();
     #unloadedConfigOwner = new Map();
-    #hydrate;
+    /** File version each loaded workspace matches, so an edit by another client is noticed. */
+    #versions = new Map();
+    #files;
+    /** Between writing a change and publishing it, the files are ahead of memory by this client's own save. */
+    #isSaving = false;
     #persistenceWriter;
     #lastRestoreReport = {
         restored: 0,
@@ -71,17 +74,16 @@ export class SessionStore {
         this.#persistenceWriter = writer;
     }
     /** Registers persisted workspaces that are parsed and restored on first access. */
-    registerUnloaded(entries, hydrate) {
-        this.#hydrate = hydrate;
+    registerUnloaded(entries, files) {
+        this.#files = files;
+        this.#addUnloaded(entries);
+    }
+    #addUnloaded(entries) {
         for (const entry of entries) {
             this.#unloaded.set(entry.id, entry);
             for (const configId of entry.configurationIds)
                 this.#unloadedConfigOwner.set(configId, entry.id);
         }
-    }
-    /** Index of every known workspace, loaded or not. */
-    workspaceIndex() {
-        return this.#indexAfterChange([], []);
     }
     get lastRestoreReport() {
         return structuredClone(this.#lastRestoreReport);
@@ -288,11 +290,12 @@ export class SessionStore {
             }
             this.#finalizeDraft(emptyOriginal, draft, 'restore');
             validateKnownReferences(draft);
-            return this.#withAllWorkspaceLocks(workspaceId, () => this.#persistenceMutex.run(async () => {
+            this.#discover();
+            return this.#withAllWorkspaceLocks(workspaceId, () => this.#save(async () => {
                 if (this.#isKnownWorkspace(workspaceId)) {
                     throw new Error(`Workspace ${workspaceId} already exists`);
                 }
-                const ordered = this.workspaceIndex().sort((a, b) => a.lastAccessAt - b.lastAccessAt || a.id.localeCompare(b.id));
+                const ordered = [...this.#workspaces.values(), ...this.#unloaded.values()].sort((a, b) => a.lastAccessAt - b.lastAccessAt || a.id.localeCompare(b.id));
                 const excess = Math.max(0, ordered.length + 1 - this.maxSessions);
                 const evictedIds = ordered.slice(0, excess).map((entry) => entry.id);
                 await this.#persistChange([draft], evictedIds, {
@@ -414,7 +417,7 @@ export class SessionStore {
                 current.workspace.revision !== expectedRevision) {
                 throw new SessionConflictError(expectedRevision, current.workspace.revision, 'workspace');
             }
-            await this.#persistenceMutex.run(async () => {
+            await this.#save(async () => {
                 await this.#persistChange([], [workspaceId], persistenceFailure);
                 this.#removeWorkspaceInMemory(workspaceId);
             });
@@ -473,11 +476,11 @@ export class SessionStore {
                 draft.serverState.standaloneHardwareState !== undefined ||
                 draft.serverState.standaloneServiceState !== undefined;
             const retainsWorkspace = draft.configurations.size > 0 || keepEmptyWorkspace;
-            await this.#persistenceMutex.run(async () => {
+            await this.#save(async () => {
                 await this.#persistChange(retainsWorkspace ? [draft] : [], retainsWorkspace ? [] : [draft.id], {
                     ...options.persistenceFailure,
                     remoteApplied: options.remoteApplied,
-                });
+                }, liveWorkspace);
                 this.#publishWorkspace(liveWorkspace, draft, keepEmptyWorkspace);
             });
             return result;
@@ -504,8 +507,8 @@ export class SessionStore {
             if (sameValue(nextServerState, liveWorkspace.serverState))
                 return;
             const candidate = { ...liveWorkspace, serverState: nextServerState };
-            await this.#persistenceMutex.run(async () => {
-                await this.#persistChange([candidate], [], persistenceFailure);
+            await this.#save(async () => {
+                await this.#persistChange([candidate], [], persistenceFailure, liveWorkspace);
                 liveWorkspace.serverState = nextServerState;
             });
         });
@@ -546,8 +549,8 @@ export class SessionStore {
             if (sameValue(nextServerState, liveWorkspace.serverState))
                 return;
             const candidate = { ...liveWorkspace, serverState: nextServerState };
-            await this.#persistenceMutex.run(async () => {
-                await this.#persistChange([candidate], [], persistenceFailure);
+            await this.#save(async () => {
+                await this.#persistChange([candidate], [], persistenceFailure, liveWorkspace);
                 liveWorkspace.serverState = nextServerState;
             });
         });
@@ -576,21 +579,76 @@ export class SessionStore {
         };
     }
     #findWorkspace(id) {
-        this.#ensureLoaded(id);
+        this.#discoverIfUnknown(id);
+        this.#ensureCurrent(id);
         return this.#workspaces.get(id);
     }
     #findSession(id) {
-        const owner = this.#unloadedConfigOwner.get(id);
+        this.#discoverIfUnknown(id);
+        const owner = this.#sessions.get(id)?.workspaceId ?? this.#unloadedConfigOwner.get(id);
         if (owner !== undefined)
-            this.#ensureLoaded(owner);
+            this.#ensureCurrent(owner);
         return this.#sessions.get(id);
     }
-    #ensureLoaded(workspaceId) {
+    /** Loads a workspace on first access, and again after another client changed its file. */
+    #ensureCurrent(workspaceId) {
         const entry = this.#unloaded.get(workspaceId);
-        if (!entry)
+        const loaded = this.#workspaces.get(workspaceId);
+        if (entry)
+            this.#forgetUnloaded(entry);
+        else if (loaded && !this.#isSaving && this.#isChangedElsewhere(workspaceId))
+            this.#dropLoaded(loaded);
+        else
             return;
-        this.#forgetUnloaded(entry);
-        this.#hydrate?.(workspaceId);
+        this.#versions.set(workspaceId, this.#files?.hydrate(workspaceId));
+    }
+    /** A workspace whose file is gone stays open: it may have been evicted elsewhere, and dropping it would lose work. */
+    #isChangedElsewhere(workspaceId) {
+        const known = this.#versions.get(workspaceId);
+        const current = this.#files?.version(workspaceId);
+        return known !== undefined && current !== undefined && known !== current;
+    }
+    #assertCurrent(workspace) {
+        const isCurrent = this.#workspaces.get(workspace.id) === workspace && !this.#isChangedElsewhere(workspace.id);
+        if (!isCurrent)
+            throw new ChangedElsewhereError(workspace.id);
+    }
+    /** Runs a write and its publication as one step that no lookup sees half done. */
+    #save(fn) {
+        return this.#persistenceMutex.run(async () => {
+            this.#isSaving = true;
+            try {
+                return await fn();
+            }
+            finally {
+                this.#isSaving = false;
+            }
+        });
+    }
+    /** Picks up what other clients saved since this one last looked. */
+    #discover() {
+        if (this.#isSaving)
+            return;
+        for (const id of [...this.#workspaces.keys()])
+            this.#ensureCurrent(id);
+        for (const entry of this.#files?.scan() ?? []) {
+            if (this.#workspaces.has(entry.id))
+                continue;
+            const prior = this.#unloaded.get(entry.id);
+            if (prior)
+                this.#forgetUnloaded(prior);
+            this.#addUnloaded([entry]);
+        }
+    }
+    #discoverIfUnknown(handle) {
+        const isKnown = this.#isKnownWorkspace(handle) || this.#sessions.has(handle) || this.#unloadedConfigOwner.has(handle);
+        if (!isKnown)
+            this.#discover();
+    }
+    #dropLoaded(workspace) {
+        for (const configId of workspace.configurations.keys())
+            this.#sessions.delete(configId);
+        this.#workspaces.delete(workspace.id);
     }
     #forgetUnloaded(entry) {
         this.#unloaded.delete(entry.id);
@@ -601,8 +659,9 @@ export class SessionStore {
         }
     }
     #loadAll() {
+        this.#discover();
         for (const id of [...this.#unloaded.keys()])
-            this.#ensureLoaded(id);
+            this.#ensureCurrent(id);
     }
     #knownWorkspaceIds() {
         return [...this.#workspaces.keys(), ...this.#unloaded.keys()];
@@ -610,23 +669,21 @@ export class SessionStore {
     #isKnownWorkspace(id) {
         return this.#workspaces.has(id) || this.#unloaded.has(id);
     }
-    #indexAfterChange(changed, removedIds) {
-        const entries = new Map(this.#unloaded);
-        for (const workspace of this.#workspaces.values())
-            entries.set(workspace.id, indexEntryOf(workspace));
-        for (const workspace of changed)
-            entries.set(workspace.id, indexEntryOf(workspace));
-        for (const id of removedIds)
-            entries.delete(id);
-        return [...entries.values()];
-    }
-    async #persistChange(changed, removedIds, context = {}) {
+    async #persistChange(changed, removedIds, context = {}, startedFrom) {
         if (!this.#persistenceWriter)
             return;
         try {
-            await this.#persistenceWriter(changed, removedIds, this.#indexAfterChange(changed, removedIds));
+            await this.#persistenceWriter(changed, removedIds, (write) => {
+                if (startedFrom)
+                    this.#assertCurrent(startedFrom);
+                write();
+                for (const { id } of changed)
+                    this.#versions.set(id, this.#files?.version(id));
+            });
         }
         catch (error) {
+            if (error instanceof ChangedElsewhereError)
+                throw error;
             throw asSessionPersistenceError(error, context);
         }
     }
@@ -994,9 +1051,7 @@ export class SessionStore {
         const workspace = this.#workspaces.get(workspaceId);
         if (!workspace)
             return false;
-        for (const configId of workspace.configurations.keys())
-            this.#sessions.delete(configId);
-        this.#workspaces.delete(workspaceId);
+        this.#dropLoaded(workspace);
         this.#mutexes.delete(workspaceId);
         return true;
     }

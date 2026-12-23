@@ -13,7 +13,7 @@ import {} from '../http/request.js';
 import { SessionConflictError } from '../session/SessionStore.js';
 import { updateHistoryFactory } from './serviceHelpers.js';
 import { autoDerive } from './launch.js';
-import { refreshRackMetadata } from './workspaceRefresh.js';
+import { configurationPlacement, refreshRackMetadata } from './workspaceRefresh.js';
 import { assertTrustedWorkspace } from './reconciliation.js';
 /**
  * Discovers candidate hardware sections eligible for auto-fix on a CTO configuration.
@@ -131,8 +131,10 @@ export async function autoFix(rt, handle, opts = {}) {
     });
     return { session, result: fixResult };
 }
-function xmlExportOfSession(session, solution, validationMode) {
+function xmlExportOfSession(session, workspace, solution, validationMode) {
+    const { nodes: _notSent, ...placement } = configurationPlacement(workspace, session) ?? {};
     return buildExportData({
+        ...(Object.keys(placement).length > 0 ? { placement } : {}),
         raw: session.raw,
         config: reduceConfiguration(session.raw, session.configurationId, hardwareModeFamily(session.mode), solution.solutionMode),
         solution, fileTypes: ['XML'], validationMode,
@@ -183,7 +185,7 @@ function currentValidationHash(rt, sessionHandle, scope, solution, mode) {
         hash = validationPayloadSha256(xmlExportOfWorkspace(currentWorkspace, solution), mode);
     }
     else if (currentSession) {
-        hash = validationPayloadSha256(xmlExportOfSession(currentSession, solution, currentSession.validationMode), mode);
+        hash = validationPayloadSha256(xmlExportOfSession(currentSession, current?.workspace, solution, currentSession.validationMode), mode);
     }
     return { revision, hash };
 }
@@ -218,7 +220,7 @@ export async function validate(rt, sessionHandle, ctx, opts = {}) {
     const rackDataOmitted = false;
     const exportPayload = workspace
         ? buildExportData({ workspace, solution, fileTypes: ['XML'], validationMode })
-        : xmlExportOfSession(session, solution, validationMode);
+        : xmlExportOfSession(session, resolved.workspace, solution, validationMode);
     const messages = collectLocalDiagnostics(targets.map((s) => ({
         configurationId: s.configurationId,
         raw: s.raw,
@@ -289,7 +291,7 @@ export function validationJobs(rt, handle) {
                 else {
                     const session = target.session;
                     revision = session.revision;
-                    hash = validationPayloadSha256(xmlExportOfSession(session, session.solution, session.validationMode), job.mode);
+                    hash = validationPayloadSha256(xmlExportOfSession(session, target.workspace, session.solution, session.validationMode), job.mode);
                 }
             }
             catch { /* An unbuildable current payload cannot reuse a saved verdict. */ }

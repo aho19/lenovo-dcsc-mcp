@@ -22,7 +22,7 @@ import {} from '../http/request.js';
 import {} from '../session/SessionStore.js';
 import { collectReplacedParts, summariseRackArea, toImportParts, } from './serviceHelpers.js';
 import { exportZipPath, isExpressModalControl } from '../domain/endpoints.js';
-import { manualCablingInput, prepareConfigIdsDraft, syncLayout } from './workspaceRefresh.js';
+import { configurationPlacement, manualCablingInput, prepareConfigIdsDraft, syncLayout } from './workspaceRefresh.js';
 import { configureDraft } from './launch.js';
 import { exportConfigurationTree } from '../domain/exportConfigurationTree.js';
 import { detachedNestedNodeIds } from '../domain/nestedPhysical.js';
@@ -325,7 +325,7 @@ export async function exportZip(rt, sessionHandle, opts) {
     const stripped = workspace;
     if (stripped)
         await prepareConfigIdsDraft(rt, stripped, opts.ctx);
-    const placement = session && stripped?.nonRackArea.find(item => item.id === session.configurationId);
+    const placement = session && configurationPlacement(stripped, session);
     const graphLinkIds = new Set(projectConnectionGraph(readConnectionGraph(workspace?.serverState ?? {}))
         .cables.map(link => link.id));
     const manualPlanningLinksOmitted = useWorkspace
@@ -477,7 +477,7 @@ export async function exportPowerReport(rt, sessionHandle, opts = {}) {
         : session ? !usesCtoWire(session.mode) : false;
     if (workspace)
         await prepareConfigIdsDraft(rt, workspace, effectiveCtx);
-    const placement = session && workspace?.nonRackArea.find((item) => item.id === session.configurationId);
+    const placement = session && configurationPlacement(workspace, session);
     const validationMode = workspace?.validationMode ?? session?.validationMode ?? 'expert';
     const fileTypes = opts.fileTypes ?? await rt.defaultExportTypes(effectiveSolution);
     const form = scope === 'workspace' && workspace

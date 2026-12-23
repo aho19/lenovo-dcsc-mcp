@@ -1,5 +1,6 @@
 import { availablePrice, configurationListPrice } from '../domain/pricing.js';
-import { isObject } from '../util/coerce.js';
+import { inspectPowerControls } from '../domain/powerControls.js';
+import { isObject, objectItems } from '../util/coerce.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
 /**
@@ -18,9 +19,10 @@ import { PAGE_BYTE_BUDGET } from '../config/constants.js';
  */
 /** Descriptions carry markup and boilerplate; list views get a short form. */
 export function shortDesc(text, max = 90) {
-    const clean = text.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const clean = text.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?[a-z][^>]*>/gi, '').replace(/\s+/g, ' ').trim();
     return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
+export const readableRuleText = (text) => shortDesc(cleanRuleText(text), Infinity);
 function round(n) {
     return Math.round(n * 100) / 100;
 }
@@ -80,29 +82,56 @@ export function projectResourceTrackers(raw) {
         resources: (tracker.resources ?? []).map((entry) => ({ label: entry.label ?? '', value: entry.value ?? '' })),
     }));
 }
-/** The configurator's Show Errors list: rule errors DCSC attached to sections. */
-export function projectConfigurationErrors(index) {
-    return index.sections
-        .filter((ref) => (ref.section.errors ?? []).length > 0)
-        .map((ref) => ({ tab: ref.tab, subTab: ref.subTab, section: ref.title, errors: ref.section.errors }));
-}
 const MAX_CODES_PER_RULE_TERM = 12;
+const POWER_RULE = 'POWER_VALIDATION';
+const SUPPLY_SHORTFALL = /enough\b.*\bpower/i;
+const HIGH_LINE_VOLTAGE = /^2\d\dV@AC$/;
+const LOW_LINE_VOLTAGE = /^1\d\dV@AC$/;
 const cleanRuleText = (text) => text.replace(/\((?:REMOVETAG|T):[^)]*\)|\[T:\]|##/g, '');
-/** One readable line per rule error; DCSC messages carry ##markers##, internal tags and HTML. */
-export function summarizeRuleErrors(errors) {
-    return errors.flatMap(({ section, errors: entries }) => entries.map((entry) => {
-        const error = isObject(entry) ? entry : { message: entry };
-        const terms = Object.entries(isObject(error['hoverMap']) ? error['hoverMap'] : {}).flatMap(([term, members]) => {
-            const codes = (Array.isArray(members) ? members : []).flatMap((member) => isObject(member) && typeof member['featureCode'] === 'string' ? [member['featureCode']] : []);
-            const isNamedInMessage = codes.length === 1 && term.includes(`[${codes[0]}]`);
-            return codes.length === 0 || isNamedInMessage ? [] : [[cleanRuleText(term), codes.slice(0, MAX_CODES_PER_RULE_TERM)]];
-        });
-        return {
-            section,
-            message: shortDesc(cleanRuleText(String(error['message'] ?? 'DCSC rule error')), 600),
-            ...(terms.length > 0 ? { parts: Object.fromEntries(terms) } : {}),
-        };
-    }));
+const strings = (value) => (Array.isArray(value) ? value : []).filter((entry) => typeof entry === 'string');
+/** Rule errors DCSC attached to the configuration, including sections the website never shows but validation enforces. */
+export function configurationRuleErrors(raw, index) {
+    const sources = [
+        ...index.sections.flatMap(({ title, section }) => (section.errors ?? []).map((error) => ({ title, error }))),
+        ...objectItems(raw.unSelectableCharacters).flatMap((section) => (Array.isArray(section['errors']) ? section['errors'] : [])
+            .map((error) => ({ title: `${String(section['description'] ?? section['name'])} (hidden section)`, error }))),
+    ];
+    const summaries = sources.map(({ title, error }) => summarizeRuleError(title, error, raw, index));
+    return [...new Map(summaries.map((summary) => [JSON.stringify([summary.section, summary.message]), summary])).values()];
+}
+/** One readable entry; DCSC messages carry ##markers##, internal tags and HTML. */
+function summarizeRuleError(section, source, raw, index) {
+    const error = isObject(source) ? source : { message: source };
+    const namedTerms = Object.entries(isObject(error['hoverMap']) ? error['hoverMap'] : {});
+    const terms = namedTerms.flatMap(([term, members]) => {
+        const codes = (Array.isArray(members) ? members : []).flatMap((member) => isObject(member) && typeof member['featureCode'] === 'string' ? [member['featureCode']] : []);
+        const isNamedInMessage = codes.length === 1 && term.includes(`[${codes[0]}]`);
+        return codes.length === 0 || isNamedInMessage ? [] : [[cleanRuleText(term), codes.slice(0, MAX_CODES_PER_RULE_TERM)]];
+    });
+    return {
+        section,
+        message: shortDesc(cleanRuleText(String(error['message'] ?? 'DCSC rule error')), 600),
+        ...(terms.length > 0 ? { parts: Object.fromEntries(terms) } : namedTerms.length === 0 ? coveredOptions(error, section, index) : {}),
+        ...(error['errorType'] === POWER_RULE && SUPPLY_SHORTFALL.test(String(error['message'])) ? voltageHint(raw) : {}),
+    };
+}
+/** Some rules name no parts: list the options they cover, or say which selected one they involve. */
+function coveredOptions(error, sectionTitle, index) {
+    const covered = strings(error['featureCode']).filter((code) => index.byCode.has(code));
+    if (covered.length === 0)
+        return {};
+    const selected = covered.filter((code) => index.selected.has(code));
+    return selected.length > 0
+        ? { hint: `This rule involves ${selected.join(', ')}, which is selected. Add what it needs, or remove it.` }
+        : { parts: { [sectionTitle]: covered.slice(0, MAX_CODES_PER_RULE_TERM) } };
+}
+/** Supplies deliver less at low line, so the check can fail on the default voltage alone. */
+function voltageHint(raw) {
+    const { current, voltages } = inspectPowerControls(raw);
+    const highLine = voltages.find((choice) => HIGH_LINE_VOLTAGE.test(choice.id));
+    if (!highLine || !LOW_LINE_VOLTAGE.test(current.voltage ?? ''))
+        return {};
+    return { hint: `Checked at ${current.voltage}. If the site has 200-240V power, set ${highLine.id} with dcsc_power_set before choosing larger supplies.` };
 }
 /** L0 — what every tool returns as its header. */
 export function projectSummary(opts) {

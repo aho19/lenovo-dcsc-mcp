@@ -5,12 +5,12 @@ import { loadValidationJobs, VALIDATION_JOBS_STATE_KEY } from '../domain/validat
 import { logger } from '../http/trace.js';
 import { asSessionPersistenceError } from '../http/persistenceError.js';
 import { errorMessage } from '../util/coerce.js';
+import { withSharedLock } from './sharedLock.js';
 import { canonicalJson, digestOf, sha256Hex } from './valueDigest.js';
 /** Self-contained envelope of recovery exports and archives. Derived reduced/index data is deliberately absent. */
 export const SNAPSHOT_VERSION = 2;
 /** Envelope of a workspace's doc.json, whose large values are references into blobs/. */
 export const WORKSPACE_DOC_VERSION = 3;
-const INDEX_VERSION = 1;
 const DOC_FILE = 'doc.json';
 const BLOBS_DIRECTORY = 'blobs';
 const BLOB_SUFFIX = '.json';
@@ -113,14 +113,14 @@ export function readSessionRecoveryArchive(config, id) {
 export function createPersistenceWriter(config) {
     if (!config.files.persistSessions)
         return undefined;
-    return (changed, removedIds, index) => commitChange(config, changed, removedIds, index);
+    return (changed, removedIds, save) => commitChange(config, changed, removedIds, save);
 }
 /** Writes every loaded workspace through the same path the store's writer uses. */
 export function saveSessions(store, config) {
     if (!config.files.persistSessions)
         return;
     try {
-        commitChange(config, store.listWorkspaces(), [], store.workspaceIndex());
+        commitChange(config, store.listWorkspaces(), [], (write) => write());
     }
     catch (error) {
         throw asSessionPersistenceError(error, { operation: 'saveSessions' });
@@ -134,16 +134,17 @@ export function serializeWorkspaces(workspaces) {
         workspaces: workspaces.map((workspace) => serializeWorkspace(workspace, keepInline)),
     });
 }
-/** Writes the changed workspaces, drops the removed ones, then refreshes the index that locates them. */
-function commitChange(config, changed, removedIds, index) {
+/** Writes the changed workspaces and drops the removed ones, as long as the change is still current. */
+function commitChange(config, changed, removedIds, save) {
     mkdirSync(workspacesDirectory(config), { recursive: true });
-    for (const workspace of changed)
-        writeWorkspace(config, workspace);
-    for (const id of removedIds)
-        removeWorkspaceDirectory(config, id);
-    if (removedIds.length > 0)
-        syncDirectory(workspacesDirectory(config));
-    writeFileAtomic(indexFile(config), JSON.stringify({ version: INDEX_VERSION, workspaces: index }), { durable: false });
+    withSharedLock(stateDirectory(config), () => save(() => {
+        for (const workspace of changed)
+            writeWorkspace(config, workspace);
+        for (const id of removedIds)
+            removeWorkspaceDirectory(config, id);
+        if (removedIds.length > 0)
+            syncDirectory(workspacesDirectory(config));
+    }));
 }
 /**
  * Writes a workspace as doc.json plus the large values it references, each stored
@@ -209,9 +210,18 @@ export function loadSessions(store, config) {
     if (!config.files.persistSessions)
         return 0;
     retireLegacySessionFile(config);
-    const retained = evictBeyondCapacity(store, config, readWorkspaceIndex(config));
+    mkdirSync(stateDirectory(config), { recursive: true });
+    const locked = (run) => withSharedLock(stateDirectory(config), run);
+    const retained = locked(() => evictBeyondCapacity(store, config, scanWorkspaces(config)));
     recordAvailableRecoveryArchives(store, config);
-    store.registerUnloaded(retained, (id) => hydrateWorkspace(store, config, id));
+    store.registerUnloaded(retained, {
+        scan: () => locked(() => scanWorkspaces(config)),
+        hydrate: (id) => locked(() => {
+            hydrateWorkspace(store, config, id);
+            return workspaceVersion(config, id);
+        }),
+        version: (id) => workspaceVersion(config, id),
+    });
     return retained.length;
 }
 function retireLegacySessionFile(config) {
@@ -243,7 +253,7 @@ function retireLegacyWorkspaceFiles(directory, names) {
     }
     logger().info({ files: names.length }, 'Legacy per-workspace files renamed to .bak and ignored; starting without them');
 }
-function readWorkspaceIndex(config) {
+function scanWorkspaces(config) {
     const directory = workspacesDirectory(config);
     let children;
     try {
@@ -256,56 +266,13 @@ function readWorkspaceIndex(config) {
     }
     retireLegacyWorkspaceFiles(directory, children.filter((child) => child.isFile() && child.name.endsWith(LEGACY_WORKSPACE_SUFFIX))
         .map((child) => child.name));
-    const index = readIndexFile(config);
-    const entries = [];
-    for (const child of children) {
-        if (!child.isDirectory())
-            continue;
-        const id = workspaceIdOfDirectory(child.name);
-        if (id === undefined)
-            continue;
+    return children.flatMap((child) => {
+        const id = child.isDirectory() ? workspaceIdOfDirectory(child.name) : undefined;
         const path = docFile(join(directory, child.name));
-        let modifiedAt;
-        try {
-            modifiedAt = statSync(path).mtimeMs;
-        }
-        catch (error) {
-            if (error.code === 'ENOENT')
-                continue;
-            throw asSessionPersistenceError(error, { operation: 'list persisted workspaces' });
-        }
-        const indexed = index?.byId.get(id);
-        // A document newer than the index means a crash between the document and index writes.
-        entries.push(indexed && modifiedAt <= index.modifiedAt ? indexed : scanWorkspaceFile(path, id));
-    }
-    return entries;
+        return id === undefined || !existsSync(path) ? [] : [scanWorkspaceFile(path, id)];
+    });
 }
-function readIndexFile(config) {
-    try {
-        const path = indexFile(config);
-        const modifiedAt = statSync(path).mtimeMs;
-        const parsed = JSON.parse(readFileSync(path, 'utf8'));
-        if (parsed.version !== INDEX_VERSION || !Array.isArray(parsed.workspaces))
-            return undefined;
-        const byId = new Map();
-        for (const value of parsed.workspaces) {
-            if (typeof value.id !== 'string' || typeof value.lastAccessAt !== 'number' ||
-                !Array.isArray(value.configurationIds) ||
-                !value.configurationIds.every((id) => typeof id === 'string'))
-                return undefined;
-            byId.set(value.id, {
-                id: value.id,
-                lastAccessAt: value.lastAccessAt,
-                configurationIds: value.configurationIds,
-            });
-        }
-        return { modifiedAt, byId };
-    }
-    catch {
-        return undefined;
-    }
-}
-/** Rebuilds one index entry from a workspace document the index does not cover. */
+/** Reads what locates a workspace, without restoring it. */
 function scanWorkspaceFile(path, id) {
     try {
         const parsed = JSON.parse(readFileSync(path, 'utf8'));
@@ -518,8 +485,9 @@ export function workspacesDirectory(config) {
 function stateDirectory(config) {
     return dirname(stateFile(config));
 }
-function indexFile(config) {
-    return join(stateDirectory(config), 'workspace-index.json');
+function workspaceVersion(config, id) {
+    const stats = statSync(docFile(workspaceDirectory(config, id)), { throwIfNoEntry: false });
+    return stats && `${stats.ino}:${stats.mtimeMs}`;
 }
 export function workspaceDirectory(config, id) {
     const name = encodeURIComponent(id).replace(/^\.+$/, (dots) => dots.replaceAll('.', '%2E'));

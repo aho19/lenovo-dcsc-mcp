@@ -124,6 +124,8 @@ async function searchSoftware(rt, args) {
             ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length },
     });
 }
+const NO_PRODUCT_HINT = 'No product name or code matches in this solution mode. For a component such as a GPU or drive, use kind parts, or view options on a launched product.';
+const PARTIAL_PRODUCT_HINT = 'No product matches every search term. These match only some of them.';
 async function searchProducts(rt, args) {
     const query = requireArg(args.query, 'query', 'products');
     const ctx = rt.newCtx();
@@ -152,7 +154,8 @@ async function searchProducts(rt, args) {
             availableIn: availability.get(h.code.toUpperCase()) ?? [],
         })),
         base: { solutionMode: solution.solutionMode, currency: ctx.locale.currency, country: ctx.locale.country,
-            total: page.total },
+            total: page.total,
+            ...(page.total === 0 ? { hint: NO_PRODUCT_HINT } : page.matchedAllTerms ? {} : { hint: PARTIAL_PRODUCT_HINT }) },
     });
 }
 async function browseTree(rt, args) {
@@ -203,13 +206,15 @@ async function searchParts(rt, args) {
 }
 async function preconfiguredCodes(rt, args) {
     const result = await fetchLfoCodes(rt.http, await rt.ctxWithSolution());
+    const fragment = args.query?.trim().toUpperCase() ?? '';
+    const codes = result.lfoCodes.filter((code) => code.toUpperCase().includes(fragment));
     return projectCatalogPage({
         tool: 'dcsc_search', collection: 'codes', context: rt.locale,
-        arguments: { kind: 'preconfigured' },
+        arguments: { kind: 'preconfigured', query: args.query },
         offset: args.offset ?? 0, limit: args.limit ?? 50, path: args.path,
         expectedCatalogFingerprint: args.expectedCatalogFingerprint,
-        items: result.lfoCodes.map((code) => ({ code })),
-        base: { total: result.lfoCodes.length },
+        items: codes.map((code) => ({ code })),
+        base: { total: codes.length },
     });
 }
 async function searchSids(rt, args) {

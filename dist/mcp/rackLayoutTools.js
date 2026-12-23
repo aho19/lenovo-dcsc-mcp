@@ -2,6 +2,7 @@ import { getHardwareRuleInRack } from '../domain/rackPositionRule.js';
 import { fetchRackCabinets } from '../domain/rack.js';
 import { z } from 'zod';
 import { configurationListPrice } from '../domain/pricing.js';
+import { MAX_BATCH_PLACEMENTS } from '../app/rack.js';
 import { MAX_RACK_QUANTITY, rackQuantities } from '../domain/rackQuantity.js';
 import { physicalIds } from '../domain/workspaceReferences.js';
 import { projectCatalogPage } from '../model/catalogPage.js';
@@ -106,7 +107,7 @@ export function projectLayout(layout, workspace) {
 }
 const workspaceRevision = z.number().int().min(1).optional().describe('Workspace revision.');
 const floorChangeSchema = z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('place'), rackId: z.string().describe('Rack id from dcsc_rack_add.'),
+    z.object({ kind: z.literal('place'), rackId: z.string().describe('Rack id.'),
         x: z.number().int().min(0).describe('Floor tile X (0-based).'), y: z.number().int().min(0).describe('Floor tile Y (0-based).') }),
     z.object({ kind: z.literal('color'), itemId: z.string().describe('Rack item id.'), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).describe('Hex colour, e.g. "#21bbbb".') }),
     z.object({
@@ -157,7 +158,7 @@ function projectPduListing(service, session, result) {
 function quantityWarning(service, placed) {
     const multiples = placed.map(entry => entry.configuration).filter(id => (service.sessions.get(id)?.raw.quantity ?? 1) > 1);
     return multiples.length === 0 ? {} : { quantityWarning: `${multiples.join(', ')} have quantity above 1, but placement added ONE item each to the rack. ` +
-            'Use action clone with a count and place each copy to model the real cabinet.' };
+            'Set salesQuantity 1, then dcsc_rack_edit clone with placement same-rack and a count for the rest.' };
 }
 export function registerRackLayoutTools(server, service) {
     server.registerTool('dcsc_rack_get', {
@@ -201,16 +202,17 @@ export function registerRackLayoutTools(server, service) {
     server.registerTool('dcsc_rack_add', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         title: 'Add a rack',
-        description: 'Adds a rack cabinet (rackCode from dcsc_rack_get), optionally with contents (Add Container).',
+        description: 'Adds a rack cabinet (rackCode from dcsc_rack_get), optionally with contents.',
         inputSchema: {
             session: z.string().describe('Workspace or configuration handle.'),
             rackCode: z.string().describe('E.g. "7D6DCTO1WW".'),
-            contents: z.array(z.object({ configuration: z.string(), uPosition: z.number().int().min(1).max(60).optional() })).optional(),
+            contents: z.array(z.object({ configuration: z.string(), uPosition: z.number().int().min(1).max(60).optional(),
+                count: z.number().int().min(1).max(MAX_BATCH_PLACEMENTS).optional().describe('Total identical servers.') })).optional(),
             expectedRevision: workspaceRevision,
         },
     }, async (args) => guard(async () => {
         const workspaceId = requireWorkspaceOf(service, args.session).id;
-        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision, args.contents?.map(entry => ({ sessionId: entry.configuration, position: entry.uPosition })));
+        const layout = await service.addRack(workspaceId, args.rackCode, service.newCtx(), args.expectedRevision, args.contents?.map(entry => ({ sessionId: entry.configuration, position: entry.uPosition, count: entry.count })));
         const workspace = service.sessions.getWorkspace(workspaceId);
         return { ...writeHeader(service, args.session), ...projectLayout(layout, workspace), ...quantityWarning(service, args.contents ?? []) };
     }, 'dcsc_rack_add failed'));
@@ -265,7 +267,6 @@ export function registerRackLayoutTools(server, service) {
         switch (args.action) {
             case 'place': {
                 const configuration = need(args.configuration, 'configuration');
-                const quantity = service.sessions.get(configuration)?.raw.quantity ?? 1;
                 const layout = await service.placeInRack(workspace.id, {
                     rackId: need(args.rackId, 'rackId'), expectedRevision: args.expectedRevision, sessionId: configuration,
                     ...(args.chassisId !== undefined ? { chassisId: args.chassisId } : {}),
@@ -273,8 +274,7 @@ export function registerRackLayoutTools(server, service) {
                 });
                 return layoutResult(layout, {
                     ...(layout.nestedPlacement ? { nestedPlacement: layout.nestedPlacement } : {}),
-                    ...(quantity > 1 ? { quantityWarning: `${configuration} has quantity ${quantity}, but placement added ONE item to the rack. ` +
-                            `Use action clone with count ${quantity - 1} and place each copy to model the real cabinet.` } : {})
+                    ...quantityWarning(service, [{ configuration }])
                 });
             }
             case 'move': {
@@ -351,7 +351,7 @@ export function registerRackLayoutTools(server, service) {
     server.registerTool('dcsc_floor_set', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
         title: 'Set floor layout and layout switches',
-        description: 'Places a rack on floor tiles, colours a rack item, edits the Floor Preference (grid size, aisle and slack distances) or flips the workspace Auto Arrange and COG Validation switches. Floor state is client-side planning data that exports carry.',
+        description: 'Places a rack on floor tiles, colours a rack item, edits the Floor Preference (grid size, aisle and slack distances) or flips the workspace Auto Arrange and COG Validation switches.',
         inputSchema: {
             session: z.string().describe('Workspace or configuration handle.'),
             change: floorChangeSchema,
@@ -384,7 +384,7 @@ export function registerRackLayoutTools(server, service) {
         description: 'Sets PDUs and line or jumper cords on a rack cabinet. List the options first with dcsc_rack_get and rackId.',
         inputSchema: {
             session: z.string().describe('Workspace or configuration handle.'),
-            rackId: z.string().describe('Rack id from dcsc_rack_add.'),
+            rackId: z.string().describe('Rack id.'),
             pduCode: z.string().optional().describe('PDU feature code, e.g. "C0CS".'),
             cordCode: z.string().optional().describe('Line cord or rack power cable feature code, e.g. "6500".'),
             quantity: z.number().int().min(0).optional().default(1).describe('Quantity for the codes. 0 removes.'),

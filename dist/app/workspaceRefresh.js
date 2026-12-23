@@ -4,7 +4,7 @@ import { resolveLinkedCloneGroup, projectHpcLinkedResponses } from '../domain/li
 import { preserveUnconfiguredSelections } from '../domain/unconfigured.js';
 import { refreshStoragePhysicalFeatures, splitStoragePhysicalDerive } from '../domain/storagePhysicalDerive.js';
 import { hardwareModeFamily, usesCtoWire } from '../domain/modeFamily.js';
-import { buildAutoDeriveRequest, newConfigurationId, reduceConfiguration, } from '../domain/reduce.js';
+import { buildAutoDeriveRequest, buildPlacement, newConfigurationId, reduceConfiguration, } from '../domain/reduce.js';
 import { buildRackItem, buildRackCustomizePayload, withDerivedPlacements, buildEnvelopeRequest, mergeDerivedConfigurations, customizeLayout, fetchEnvelopes, } from '../domain/rack.js';
 import { managedStorageComponentIds, configurationCloneDependency, storagePhysicalTemplateIds } from '../domain/storagePreferences.js';
 import { autoConnect, readAutoConnectSettings, readConnectionGraph, readSwitchMap, projectConnectionGraph, } from '../domain/cabling.js';
@@ -21,6 +21,7 @@ import { assertAcceptedNestedEdit } from '../domain/nestedPhysical.js';
 import { buildIndex } from '../model/index.js';
 import {} from '../http/request.js';
 import { stageConfiguration } from '../session/SessionStore.js';
+import { objectItems } from '../util/coerce.js';
 import { summariseRackArea, rebuildDerived, } from './serviceHelpers.js';
 import { autoDerivePath, ctoLaunchPath, launchQuery } from '../domain/endpoints.js';
 import { CATALOG_TTL_MS } from './runtime.js';
@@ -385,6 +386,29 @@ export async function prepareConfigIdsDraft(rt, ws, ctx) {
         mipCatalog: catalog, cloneRoots });
     ws.rackArea = projected.rackData;
     ws.nonRackArea = projected.nonRackData;
+}
+/** The physical item a single-configuration payload is built on, with the configuration IDs DCSC requires on it. */
+export function configurationPlacement(ws, session) {
+    if (!ws)
+        return undefined;
+    const loose = ws.nonRackArea.find(item => item.id === session.configurationId);
+    if (loose)
+        return loose;
+    const nested = findPhysicalItem([...ws.rackArea, ...ws.nonRackArea], session.configurationId);
+    if (!Array.isArray(nested?.configIdFeatures))
+        return undefined;
+    return { ...buildPlacement(session.configurationId, session.reduced.sliceCtoCode, session.raw.quantity ?? 1, session.reduced.slice),
+        configIdFeatures: nested.configIdFeatures };
+}
+function findPhysicalItem(items, id) {
+    for (const item of items) {
+        if (item.id === id)
+            return item;
+        const found = findPhysicalItem([...objectItems(item.rackItems), ...objectItems(item.nodes)], id);
+        if (found)
+            return found;
+    }
+    return undefined;
 }
 export function refreshRackMetadata(ws, refreshFeatures = false) {
     const sessions = new Map([...ws.configurations.values()].map(session => [session.configurationId, session]));

@@ -3,7 +3,8 @@ import { type CustomizeOptions, type LayoutResult, type RackObject } from '../do
 import { type AutoConnectResult } from '../domain/cabling.js';
 import { type RequestCtx } from '../http/request.js';
 import type { RawConfiguration } from '../model/types.js';
-import type { WorkspaceSession } from '../model/session.js';
+import type { ConfigSession, WorkspaceSession } from '../model/session.js';
+import { type Obj } from '../util/coerce.js';
 import { type Runtime } from './runtime.js';
 /**
  * Re-validates the workspace's layout and stores DCSC's corrected version.
@@ -38,6 +39,8 @@ export declare function provisionSwitchesDraft(rt: Runtime, ws: WorkspaceSession
 export declare function autoConnectDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx, seedConnections?: readonly unknown[], manualCableSelection?: ReturnType<typeof planNativeManualCableSelection> | Array<ReturnType<typeof planNativeManualCableSelection>>): Promise<AutoConnectResult>;
 /** Adds the SPA-owned CONFIG_ID metadata; only detached drafts may be passed. */
 export declare function prepareConfigIdsDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx): Promise<void>;
+/** The physical item a single-configuration payload is built on, with the configuration IDs DCSC requires on it. */
+export declare function configurationPlacement(ws: WorkspaceSession | undefined, session: ConfigSession): Obj | undefined;
 export declare function refreshRackMetadata(ws: WorkspaceSession, refreshFeatures?: boolean): void;
 /** Keeps rack-quantity clones in step with their source racks: dropped with the rack, one clone id per item. */
 export declare function refreshRackQuantityClones(ws: WorkspaceSession): void;
@@ -50,7 +53,7 @@ export declare function manualCablingInput(workspace: WorkspaceSession): {
     configurations: RawConfiguration[];
     rackArea: RackObject[];
     nonRackArea: RackObject[];
-    floorItems: import("../util/coerce.js").Obj[];
+    floorItems: Obj[];
     floorPreference: Record<string, unknown>;
     physicalTemplateIds: Map<string, string>;
     mode: "cto" | "lfo";

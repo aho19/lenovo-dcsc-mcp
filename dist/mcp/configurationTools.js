@@ -9,11 +9,12 @@ import { errorMessage } from '../util/coerce.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
 import { resolveSection, searchFeatures } from '../model/index.js';
-import { projectConfigurationErrors, projectFeatureDetail, projectOptions, projectResourceTrackers, projectSummary, projectTab, formatConstraints, summarizeRuleErrors, } from '../model/project.js';
+import { projectFeatureDetail, projectOptions, projectResourceTrackers, projectSummary, projectTab, formatConstraints, configurationRuleErrors, } from '../model/project.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { requireSession, writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 const MAX_REPORTED_RULE_ERRORS = 5;
+const DROPPED_PARTS = 'DCSC removed priced parts to satisfy its rules. Add back any the user needs in the next call.';
 const MAX_LOOKUPS = 8;
 /** One text, or several to look up in the same call. */
 const lookup = z.union([z.string(), z.array(z.string()).min(1).max(MAX_LOOKUPS)]).optional();
@@ -168,7 +169,7 @@ export function registerConfigurationTools(server, service) {
                 return project(count);
             }
             case 'errors': {
-                const errors = summarizeRuleErrors(projectConfigurationErrors(session.index));
+                const errors = configurationRuleErrors(session.raw, session.index);
                 const project = (count) => ({
                     ...header, total: errors.length, errors: errors.slice(args.offset, args.offset + count),
                     ...(args.offset + count < errors.length ? { next: { tool: 'dcsc_configuration_get',
@@ -263,6 +264,7 @@ export function registerConfigurationTools(server, service) {
             const autoChanges = Object.fromEntries(Object.entries({
                 added: diff.added.filter(isAuto), removed: diff.removed.filter(isAuto), quantityChanged: diff.quantityChanged.filter(isAuto),
             }).flatMap(([kind, parts]) => parts.length > 0 ? [[kind, parts.map(({ auto: _auto, ...part }) => part)]] : []));
+            const droppedPricedPart = changes.some((change) => change.quantity > 0) && diff.removed.some((part) => isAuto(part) && beforeIndex.byCode.get(part.code)?.some((feature) => feature.selectedQty > 0 && feature.unitPrice > 0));
             diffResult = {
                 applied: notApplied.length === 0 && touched,
                 ...(notApplied.length > 0 ? {
@@ -271,6 +273,7 @@ export function registerConfigurationTools(server, service) {
                 } : {}),
                 ...(diff.replaced.length > 0 ? { replaced: diff.replaced } : {}),
                 ...(Object.keys(autoChanges).length > 0 ? { autoChanges } : {}),
+                ...(droppedPricedPart ? { autoChangesNote: DROPPED_PARTS } : {}),
                 constraints: formatConstraints(diff.constraints),
             };
         }
@@ -279,7 +282,7 @@ export function registerConfigurationTools(server, service) {
         const connectionsStale = current.serverState.connectionGraphInvalidation !== undefined;
         const priceAfter = extendedPrice(session);
         const totalPrice = configurationListPrice(session.raw);
-        const ruleErrors = summarizeRuleErrors(projectConfigurationErrors(session.index));
+        const ruleErrors = configurationRuleErrors(session.raw, session.index);
         const response = {
             revision: current.revision,
             ...(connectionsStale ? { connectionGraphStale: true } : {}),

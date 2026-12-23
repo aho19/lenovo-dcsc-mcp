@@ -3,6 +3,7 @@ import { verifyMandatorySoftware } from '../app/validation.js';
 import { guard } from './toolSupport.js';
 import { objectOrEmpty } from '../util/coerce.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+import { readableRuleText } from '../model/project.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 function clipText(value, limit) {
     const characters = [...value];
@@ -20,14 +21,32 @@ function messagePreview(value) {
     };
     const clippedMessage = clipText(message, 280);
     return {
-        ...Object.fromEntries(['severity', 'code', 'section', 'configurationId', 'sourcePath']
+        ...Object.fromEntries(['severity', 'code', 'section', 'configurationId', 'similar']
             .filter(key => source[key] !== undefined).map(key => [key, clip(source[key], 160)])),
         message: clippedMessage.value,
         ...(clippedMessage.truncated ? { messageTruncated: true } : {}),
     };
 }
-const PREVIEWED_MESSAGES = 3;
 const WARNING_PREVIEW_CHARACTERS = 500;
+const MAX_PREVIEWED = 100;
+const SEVERITIES = ['error', 'warning'];
+const RULE_TABLE = /^Variant Table \S+?:/;
+/** Errors first, without DCSC's progress lines; one entry per rule table, which DCSC repeats for every combination it tried. */
+export function listFindings(messages) {
+    const findings = new Map();
+    for (const severity of SEVERITIES) {
+        for (const { sourcePath: _sourcePath, ...entry } of messages.filter(candidate => candidate.severity === severity)) {
+            const finding = { ...entry, message: readableRuleText(entry.message) };
+            const key = JSON.stringify([finding['configurationId'], RULE_TABLE.exec(entry.message)?.[0] ?? finding]);
+            const prior = findings.get(key);
+            if (prior)
+                prior['similar'] = Number(prior['similar'] ?? 0) + 1;
+            else
+                findings.set(key, finding);
+        }
+    }
+    return [...findings.values()];
+}
 /** Keeps ordinary validation results intact; an oversized one previews its messages and pages the rest from the saved job. */
 export function projectValidationToolResult(full, options) {
     if (jsonBytes(full) <= PAGE_BYTE_BUDGET)
@@ -47,11 +66,11 @@ export function projectValidationToolResult(full, options) {
         compacted: true,
         pages: {
             savedJob: { inspect: inspect([]) },
-            ...Object.fromEntries(lists.map(([name, list]) => [name, { total: list.length, inspect: inspect(paths[name]) }])),
+            ...Object.fromEntries(lists.map(([name]) => [name, { inspect: inspect(paths[name]) }])),
             ...(clippedWarning?.truncated ? { warning: { total: [...String(warning)].length, inspect: inspect(['error', 'message']) } } : {}),
         },
     });
-    for (let previewed = PREVIEWED_MESSAGES; previewed >= 0; previewed--) {
+    for (let previewed = Math.min(MAX_PREVIEWED, Math.max(0, ...lists.map(([, list]) => list.length))); previewed >= 0; previewed--) {
         const compact = project(previewed, rest);
         if (jsonBytes(compact) <= PAGE_BYTE_BUDGET)
             return compact;
@@ -82,7 +101,8 @@ export function registerValidationTools(server, service) {
         const mandatory = args.includeMandatorySoftware
             ? await verifyMandatorySoftware(service, args.session, ctx) : undefined;
         const workspace = service.sessions.resolveHandle(args.session)?.workspace;
-        const localDiagnostics = report.localDiagnostics.filter((diagnostic) => diagnostic.severity !== 'info');
+        const messages = listFindings(report.messages);
+        const localDiagnostics = listFindings(report.localDiagnostics);
         const counts = Object.fromEntries(Object.entries({ error: report.errorCount, warning: report.warningCount, info: report.infoCount,
             localError: report.localErrorCount, localWarning: report.localWarningCount, localInfo: report.localInfoCount })
             .filter(([, count]) => (count ?? 0) > 0));
@@ -98,7 +118,7 @@ export function registerValidationTools(server, service) {
             ...(report.freshValidationRequired ? { freshValidationRequired: true } : {}),
             covers: report.validatedScope.covers,
             ...(Object.keys(counts).length > 0 ? { counts } : {}),
-            ...(report.messages.length > 0 ? { messages: report.messages } : {}),
+            ...(messages.length > 0 ? { messages } : {}),
             ...(localDiagnostics.length > 0 ? { localDiagnostics } : {}),
             ...(breached.length > 0 ? { breached } : {}),
             ...(report.rackDataOmitted ? { rackDataOmitted: true } : {}),
@@ -109,7 +129,7 @@ export function registerValidationTools(server, service) {
                 ? 'dcsc_export for deliverables.'
                 : report.freshValidationRequired
                     ? 'Run dcsc_validate again for a fresh validation job.'
-                    : 'Inspect the server and local diagnostics, correct the configuration, then validate again.',
+                    : 'Fix localDiagnostics errors first (they name the parts), then messages, and validate again.',
         };
         return projectValidationToolResult(result, { session: args.session, jobId: report.jobId });
     }, 'dcsc_validate failed'));

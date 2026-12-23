@@ -54,7 +54,9 @@ export interface CatalogPage<T> {
  */
 export declare function searchCatalog(catalog: Catalog, opts: SearchOptions): CatalogEntry[];
 /** Ranked search with a true filtered total and an offset cursor. */
-export declare function searchCatalogPage(catalog: Catalog, opts: SearchOptions): CatalogPage<CatalogEntry>;
+export declare function searchCatalogPage(catalog: Catalog, opts: SearchOptions): CatalogPage<CatalogEntry> & {
+    matchedAllTerms: boolean;
+};
 export interface BrowseResult {
     path: string[];
     children: Array<{

@@ -66,6 +66,7 @@ export type SearchArgs = ({
     solutionMode?: string | undefined;
 } & Paging & Fingerprinted) | ({
     kind: 'preconfigured';
+    query?: string | undefined;
 } & Paging & Fingerprinted) | ({
     kind: 'sids';
     categoryId: string;

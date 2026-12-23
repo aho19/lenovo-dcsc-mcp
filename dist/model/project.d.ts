@@ -17,6 +17,7 @@ import type { FeatureSpecSummary } from '../domain/featureDetails.js';
  */
 /** Descriptions carry markup and boilerplate; list views get a short form. */
 export declare function shortDesc(text: string, max?: number): string;
+export declare const readableRuleText: (text: string) => string;
 export interface Constraint {
     name: string;
     used: number;
@@ -42,22 +43,15 @@ export interface ResourceTrackerView {
 }
 /** The configurator's Resource Tracker panel: slot and bay occupancy exactly as DCSC reports it. */
 export declare function projectResourceTrackers(raw: RawConfiguration): ResourceTrackerView[];
-export interface ConfigurationError {
-    tab: string;
-    subTab: string;
-    section: string;
-    errors: unknown[];
-}
-/** The configurator's Show Errors list: rule errors DCSC attached to sections. */
-export declare function projectConfigurationErrors(index: ConfigIndex): ConfigurationError[];
 export interface RuleErrorSummary {
     section: string;
     message: string;
     /** Part codes behind the group names the message uses. */
     parts?: Record<string, string[]>;
+    hint?: string;
 }
-/** One readable line per rule error; DCSC messages carry ##markers##, internal tags and HTML. */
-export declare function summarizeRuleErrors(errors: ConfigurationError[]): RuleErrorSummary[];
+/** Rule errors DCSC attached to the configuration, including sections the website never shows but validation enforces. */
+export declare function configurationRuleErrors(raw: RawConfiguration, index: ConfigIndex): RuleErrorSummary[];
 export interface SessionSummary {
     session: string;
     revision: number;

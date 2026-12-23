@@ -5,7 +5,7 @@
   "type": "module",
   "description": "MCP server for the Lenovo Data Center Solution Configurator (DCSC)",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "bin": {
     "lenovo-dcsc-mcp": "./dist/mcp/server.js"

@@ -135,26 +135,53 @@ export async function addRack(rt, sessionHandle, rackCode, ctx, expectedRevision
     // Avoid unnecessary launch requests on an already-stale call. Atomic creation
     // checks again under the workspace lock after remote preparation.
     assertWorkspaceRevision(ws, expectedRevision);
-    resolvePlacements(ws, contents);
+    const { revision } = ws;
+    const copies = prepareCopies(ws, contents);
     const { prepared, envelope } = await launchRack(rt, ws, rackCode, ctx);
     let result;
-    await rt.sessions.createManyAtomic([prepared], {
+    await rt.sessions.createManyAtomic([prepared, ...copies], {
         remoteApplied: true,
-        actionHistory: (before, after) => [addHistoryFactory(prepared.configurationId), moveHistoryFactory(...contents.map(entry => entry.sessionId))]
+        actionHistory: (before, after) => [addHistoryFactory(prepared.configurationId, ...copies.map(copy => copy.configurationId)), moveHistoryFactory(...contents.map(entry => entry.sessionId))]
             .flatMap(events => events(before, after) ?? []),
-        workspaceHandle: ws.id, expectedRevision,
+        workspaceHandle: ws.id, expectedRevision: copies.length > 0 ? revision : expectedRevision,
         prepare: async (draft, created) => {
-            const rackSession = created[0];
+            const [rackSession, ...copied] = created;
             const rackId = rackSession.configurationId;
             draft.rackArea = [...draft.rackArea, buildRackObject(envelope, rackId)];
             result = contents.length > 0
-                ? await placeManyInRackDraft(rt, draft, { placements: contents.map(entry => ({ ...entry, rackId })), ctx })
+                ? await placeManyInRackDraft(rt, draft, { placements: [
+                        ...contents.map(({ sessionId, position }) => ({ sessionId, position, rackId })),
+                        ...copied.map(copy => ({ sessionId: copy.id, rackId })),
+                    ], ctx })
                 : await syncLayout(rt, draft, draft.rackArea, ctx);
         },
     });
     if (!result)
         throw new Error('Rack creation did not produce a layout.');
     return result;
+}
+/** Independent copies for contents ordered more than once; made locally, so one layout request places them all. */
+function prepareCopies(ws, contents) {
+    const resolved = resolvePlacements(ws, contents);
+    const total = contents.reduce((sum, entry) => sum + (entry.count ?? 1), 0);
+    if (total > MAX_BATCH_PLACEMENTS)
+        throw new Error(`At most ${MAX_BATCH_PLACEMENTS} placements per call.`);
+    return resolved.filter(({ count = 1 }) => count > 1).flatMap(({ target, physicalId, count = 1 }) => {
+        const isOrdinary = usesCtoWire(target.mode) && !CHASSIS_TYPES.includes(target.raw.type ?? '') &&
+            physicalId === target.configurationId && !managedStorageComponentIds(ws.serverState).has(target.configurationId);
+        if (!isOrdinary) {
+            throw new Error(`count applies to ordinary CTO configurations, not chassis, nodes or managed storage. Place ${target.id} once and copy it with dcsc_rack_edit.`);
+        }
+        if ((target.raw.quantity ?? 1) !== 1) {
+            throw new Error(`${target.id} has sales quantity ${target.raw.quantity}. Set salesQuantity 1 with dcsc_configure: count adds one server per rack position.`);
+        }
+        return Array.from({ length: count - 1 }, (_, index) => {
+            const configurationId = newConfigurationId(target.locale.country);
+            return { ...target, workspaceId: ws.id, configurationId,
+                raw: cloneConfigurationRaw(target.raw, target.configurationId, configurationId),
+                label: `${target.label ?? target.product.description} (copy ${index + 1})` };
+        });
+    });
 }
 /** The rack stays unrecalculated: the layout sync that adds it recalculates the whole workspace. */
 async function launchRack(rt, ws, rackCode, ctx) {
@@ -253,6 +280,7 @@ export async function placeInRack(rt, sessionHandle, opts) {
         actionHistory: moveHistoryFactory(opts.sessionId),
     }, ws => placeManyInRackDraft(rt, ws, { placements: [opts], ctx: opts.ctx }));
 }
+const CHASSIS_TYPES = ['chassis', 'node'];
 /** Most items one batched placement accepts; DCSC validates the whole layout in one request either way. */
 export const MAX_BATCH_PLACEMENTS = 100;
 /**

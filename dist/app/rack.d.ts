@@ -34,7 +34,7 @@ export declare function scaleOut(rt: Runtime, opts: {
  * a rackArea entry pointing at an id with no matching configuration makes the
  * export endpoint fail with "Index 0 out of bounds for length 0".
  */
-export declare function addRack(rt: Runtime, sessionHandle: string, rackCode: string, ctx: RequestCtx, expectedRevision?: number, contents?: Array<Omit<RackPlacement, 'rackId'>>): Promise<LayoutResult>;
+export declare function addRack(rt: Runtime, sessionHandle: string, rackCode: string, ctx: RequestCtx, expectedRevision?: number, contents?: RackContent[]): Promise<LayoutResult>;
 /** Website Add Hardware on a rack: DCSC places the catalog product, then it is launched and customized as a configuration. */
 export declare function addHardware(rt: Runtime, sessionHandle: string, opts: {
     rackId: string;
@@ -72,6 +72,9 @@ export type RackPlacement = {
     rackId: string;
     sessionId: string;
     position?: number | undefined;
+};
+type RackContent = Omit<RackPlacement, 'rackId'> & {
+    count?: number | undefined;
 };
 /** Most items one batched placement accepts; DCSC validates the whole layout in one request either way. */
 export declare const MAX_BATCH_PLACEMENTS = 100;

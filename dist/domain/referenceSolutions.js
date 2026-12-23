@@ -1,3 +1,4 @@
+const POPULAR_LIMIT = 50;
 export function referenceId(value, label) {
     if (!value || !/^[A-Za-z0-9_-]{1,160}$/.test(value))
         throw new Error(`Use an exact ${label} returned by the reference-solution catalog.`);
@@ -17,6 +18,7 @@ export function referencePath(query) {
 }
 export async function fetchReferenceSolutions(http, ctx, query) {
     const response = await http.send({ endpoint: `reference_${query.view}`, method: 'GET', path: referencePath(query),
+        ...(query.view === 'popular' ? { query: { limit: POPULAR_LIMIT } } : {}),
         responseKind: 'json', timeoutClass: query.view === 'validation' ? 'heavy' : 'fast', ctx });
     return response.raw;
 }
