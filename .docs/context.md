@@ -1,7 +1,8 @@
 # Current project context
 
-Updated 2026-11-02. Describes the delivered state after the 2026-11 review and cleanup
-([plan](roadmaps/2026_11_01_review_cleanup_plan.md), [Phase 3 design](roadmaps/2026_11_01_phase3_design.md)).
+Updated 2026-12-23. Describes the delivered state after the 2026-11 review and cleanup
+([plan](roadmaps/2026_11_01_review_cleanup_plan.md), [Phase 3 design](roadmaps/2026_11_01_phase3_design.md))
+and the 2026-12 improvements ([results, ranked candidates and next bets](roadmaps/2026_12_23_biggest_wins.md)).
 Earlier investigation logs are preserved in [historical context](context-2026-10-30-history.md);
 do not infer current behaviour or limitations from them.
 
@@ -48,7 +49,26 @@ Layers, top to bottom:
   revision, history and persisted state unchanged.
 - Mutation tools take one handle (`session`) and `expectedRevision`; a stale revision fails before commit.
 - Legacy or damaged saved designs are quarantined and handled through `dcsc_reconcile_workspace`
-  and `dcsc_recovery_export`.
+  and `dcsc_recovery_export`. A workspace that cannot be read at all is archived as `doc.json` only; its `blobs/` are
+  deleted.
+
+## How DCSC behaves
+
+Measured live in 2026-12, and in part read from the website's published code. Each point cost a wrong turn once.
+
+- **Recalculations dominate every build.** `/ctos/autoDerive` takes 4 to 8 s and gets the whole configuration each
+  time. Only fewer recalculations make a build faster. The first hardware change after a launch makes DCSC
+  recalculate everything, so the launch itself waits with it (`settle` in `src/app/launch.ts`).
+- **DCSC adds parts of its own** (cords, boot drives, adapters) and records them in `autoDerivedResults`. A selectable
+  part sent back with `derived: true` is dropped, and the record keeps it from returning. Without the record, DCSC
+  puts back a part the user removed. So send these parts unmarked, and always send the record.
+- **A preconfigured model (LFO) is sent on its own.** In a whole-workspace request it gets HTTP 404.
+- **Auto-Correct is a separate request.** `/cto/hardware/autoFix` solves the rules before the recalculation, and leaves
+  the sections it is told to lock alone. `/ctos/autoDerive` does not solve them.
+- **General Purpose mode has no Auto-Connect.** HPC and AI - Systems has it. This follows from the mode's
+  `systemFunctionList`.
+- **AI Express mode hides parts.** The SR675 V3 opens in it and then shows no H200, which Full Mode does offer.
+- **Asking for the product list of a product family always gets HTTP 500.** Search lists those products.
 
 ## Verification
 
@@ -75,3 +95,10 @@ Scoped native limitations (storage connection graph after import, CFXML load fac
 service Save HTTP 500) are listed in the README under "What it cannot do yet" and in
 [website-actions.md](website-actions.md). Account saves and partner/bid pricing are untested
 (anonymous access only). Complete website parity is not claimed.
+
+Around the parts DCSC adds itself:
+
+- A session saved before 2026-12-23 can still drop such parts once, on its first change.
+- Removing such a part from a fresh copy of a server takes two calls. The first says it was not applied.
+- Launching a preconfigured model as custom (`lfo-as-cto`) discards the launch record. DCSC returned an empty one for
+  the model checked.
