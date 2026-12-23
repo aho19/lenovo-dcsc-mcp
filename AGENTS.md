@@ -6,7 +6,7 @@ Guidance for any agent contributing to this repository. Keep it short; add a rul
 
 An MCP server that drives Lenovo's anonymous DCSC website (dcsc.lenovo.com) through the same JSON API its web app uses. The goal is 1:1 parity with what an unauthenticated user can do on the website, exposed as tools an AI agent can use efficiently.
 
-Read before changing behaviour: [CONTRIBUTING.md](CONTRIBUTING.md), [.docs/context.md](.docs/context.md), and the active plan [.docs/roadmaps/2026_11_01_review_cleanup_plan.md](.docs/roadmaps/2026_11_01_review_cleanup_plan.md).
+Read before changing behaviour: [CONTRIBUTING.md](CONTRIBUTING.md), [.docs/context.md](.docs/context.md), and the latest results, ruled-out ideas and next bets [.docs/roadmaps/2026_12_23_biggest_wins.md](.docs/roadmaps/2026_12_23_biggest_wins.md).
 
 ## Layout
 

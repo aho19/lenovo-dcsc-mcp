@@ -7,8 +7,8 @@ most of these results, is in [context](../context.md#how-dcsc-behaves).
 
 ## Result
 
-An agent (Claude Sonnet, medium effort) got each prompt with only this server, three times per version.
-Medians, before → after:
+An agent (Claude Sonnet, medium effort) got each prompt with only this server, three times per version
+(`scripts/bench/run.sh`). Medians, before → after:
 
 | Prompt | Seconds | Tool calls | Input tokens (k) | Cost ($) |
 |---|---|---|---|---|
@@ -84,4 +84,3 @@ faster build is fewer of both.
 - Whether a recurring job should run `npm run mine` to report changes in Lenovo's API. A manual run found 34 new
   paths and one removed, none of which this server calls.
 - Whether [the old history file](../context-2026-10-30-history.md) can be deleted.
-- Whether the benchmark moves into the repository (draft PR on `chore/agent-benchmark`).
