@@ -122,4 +122,38 @@ describe('rack hardware and container flows', () => {
     await expect(service.addRack(workspace.id, NEW_RACK, service.newCtx(), undefined, [{ sessionId: server.id }, { sessionId: server.id }])).rejects.toThrow(/more than once/);
     expect(calls).toEqual([]);
   });
+
+  it('fills a new rack with identical servers in one layout sync, and refuses a sales quantity before any request', async () => {
+    const { service, workspace, server } = setup();
+    workspace.rackArea = [];
+    const calls = install(service);
+    const before = workspace.configurations.size;
+    await service.addRack(workspace.id, NEW_RACK, service.newCtx(), undefined, [{ sessionId: server.id, count: 4 }]);
+    expect(calls.filter(call => call.endpoint === 'workspace_autoDerive')).toHaveLength(1);
+    const saved = service.sessions.getWorkspace(workspace.id)!;
+    const placed = (saved.rackArea[0]!['rackItems'] as Obj[]).map(item => item['id']);
+    expect(new Set(placed).size).toBe(4);
+    expect(saved.configurations.size).toBe(before + 4);
+    const servers = [...saved.configurations.values()].filter(session => session.product.code === SERVER_CODE);
+    expect(servers.map(session => session.configurationId).sort()).toEqual([...placed].sort());
+
+    const fill = () => service.addRack(workspace.id, NEW_RACK, service.newCtx(), undefined, [{ sessionId: server.id, count: 4 }]);
+    const refusals: Array<[Partial<RawConfiguration>, RegExp]> = [[{ quantity: 4 }, /salesQuantity 1/], [{ quantity: 1, type: 'chassis' }, /not chassis/]];
+    for (const [change, refusal] of refusals) {
+      await service.sessions.transact(workspace.id, {}, async draft => { Object.assign(draft.configurations.get(server.id)!.raw, change); });
+      calls.length = 0;
+      await expect(fill()).rejects.toThrow(refusal);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it('refuses copies of a server that changed while its rack was launching', async () => {
+    const { service, workspace, server } = setup();
+    workspace.rackArea = [];
+    install(service);
+    const adding = service.addRack(workspace.id, NEW_RACK, service.newCtx(), undefined, [{ sessionId: server.id, count: 2 }]);
+    await service.sessions.transact(workspace.id, {}, async draft => { draft.configurations.get(server.id)!.raw.name = 'edited'; });
+    await expect(adding).rejects.toThrow(/revision/i);
+    expect(service.sessions.getWorkspace(workspace.id)!.rackArea).toEqual([]);
+  });
 });
