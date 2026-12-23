@@ -9,7 +9,7 @@ import type { Runtime } from './runtime.js';
 export const SERVERS_PER_CALL = 35;
 const PARTS_PER_SERVER = 4;
 const CONFIGURABLE_SERVERS = new Set(['server', 'node']);
-const OFFER_NOTE = 'A listed part may need another base, riser or CPU than the preselected one, and GPU-Ready means prepared for the GPU without including it. Launch the server and configure it to confirm.';
+const OFFER_NOTE = 'max is the most one server takes. A listed part may need another base, riser or CPU than the preselected one, and GPU-Ready means prepared for the GPU without including it. Launch the server and configure it to confirm.';
 const NOTHING_FOUND_HINT = 'No server checked here lists the part among its adapters. HGX systems are named after their GPU, so also try kind products.';
 const UNREAD_NOTE = 'DCSC refused the adapter lists in couldNotRead, so those servers may still offer the part. Repeat this call to retry only them.';
 /** DCSC answered badly for one product. Any other failure, such as throttling, would hit every remaining server too. */
@@ -17,7 +17,8 @@ const SINGLE_SERVER_FAILURES = new Set<DcscErrorKind>(['validation', 'ambiguous_
 /** "L4" must not match "L40S", and "T4" must not match "X710-T4L", while "25G" may match "25GbE". */
 const MODEL_TERM = /^[a-z]+\d+[a-z]*$/;
 
-interface Match { index: number; code: string; server: string; parts: Array<{ code: string; desc: string }>; moreParts?: number }
+interface OfferedPart { code: string; desc: string; max?: number }
+interface Match { index: number; code: string; server: string; parts: OfferedPart[]; moreParts?: number }
 
 /** Servers whose adapter list has a part matching every term of the query. */
 export async function serversWithAdapter(rt: Runtime, args: {
@@ -73,13 +74,13 @@ function serversUnder(entries: CatalogEntry[], categoryPath: string[], includeWi
     categoryPath.every((name, depth) => entry.path[depth]?.toLowerCase() === name.toLowerCase()));
 }
 
-function matchingParts(adapters: OfferedAdapter[], terms: string[]): Array<{ code: string; desc: string }> {
+function matchingParts(adapters: OfferedAdapter[], terms: string[]): OfferedPart[] {
   const matchers = terms.map(term => MODEL_TERM.test(term)
     ? (text: string) => text.split(/[^a-z0-9]+/).includes(term) : (text: string) => text.includes(term));
-  const parts = new Map<string, string>();
-  for (const { code, description, section } of adapters) {
+  const parts = new Map<string, OfferedPart>();
+  for (const { code, description, section, max } of adapters) {
     const haystack = `${code} ${description} ${section}`.toLowerCase();
-    if (matchers.every(matches => matches(haystack))) parts.set(code, shortDesc(description));
+    if (matchers.every(matches => matches(haystack))) parts.set(code, { code, desc: shortDesc(description), ...(max !== undefined ? { max } : {}) });
   }
-  return [...parts].map(([code, desc]) => ({ code, desc }));
+  return [...parts.values()];
 }

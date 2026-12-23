@@ -398,7 +398,7 @@ describe('servers that offer an adapter', () => {
     const send = vi.spyOn(service.http, 'send').mockImplementation(async (request) => {
       const index = Number(/PRODUCT-(\d+)/.exec(request.path)![1]);
       if (failing.includes(index)) throw new DcscError(kind, { userMessage: 'upstream failed' });
-      const adapters = [{ code: 'NIC1', description: 'Ethernet adapter X710-H200L' }, ...(gpuServers.includes(index) ? [{ code: 'C3V3', description: GPU }] : [])];
+      const adapters = [{ code: 'NIC1', description: 'Ethernet adapter X710-H200L' }, ...(gpuServers.includes(index) ? [{ code: 'C3V3', description: GPU, max: 8 }] : [])];
       return { raw: { subTabs: [{ sections: [{ name: 'GPU_ADAPTER', features: adapters }] }] } } as never;
     });
     return { search: handler(handlers, 'dcsc_search'), send };
@@ -408,7 +408,7 @@ describe('servers that offer an adapter', () => {
     const { search, send } = serverSetup([3, 40, 79]);
     const { values, replies } = await enumerate(search, { kind: 'servers', query: 'h200 gpu' }, 'servers');
     expect(values.map(row => row['code'])).toEqual(['PRODUCT-003', 'PRODUCT-040', 'PRODUCT-079']);
-    expect(values[0]!['parts']).toEqual([{ code: 'C3V3', desc: GPU }]);
+    expect(values[0]!['parts']).toEqual([{ code: 'C3V3', desc: GPU, max: 8 }]);
     expect(replies.map(reply => parse(reply)['checked'])).toEqual([{ from: 0, to: 35 }, { from: 35, to: 70 }, { from: 70, to: 80 }]);
     expect(send).toHaveBeenCalledTimes(80);
 
