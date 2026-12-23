@@ -97,6 +97,15 @@ The MCP can read supply status without a login. Pass `supply: true` to the `opti
 - Identical servers in a rack: clone them, or use `count` in the rack `contents`. `salesQuantity` prices N units but places one.
 - Identical whole racks: `dcsc_rack_edit` action `quantity`.
 
+### File size: 10 MB per XML
+
+- DCSC cannot import an XML over 10 MB (HTTP 413, "Maximum upload size exceeded"), on the website or through the MCP. Never deliver one. `dcsc_export` refuses it; with an older version, check the file size yourself.
+- Every placed server is its own line item, and rack quantity repeats the whole rack in the file. Rack quantity 16 of a GB300 NVL72 rack gave 17 MB, about 1 MB per rack.
+- Estimate before building: export one rack, multiply its XML size by the quantity, and keep each file under about 8 MB. For NVL72 that is 8 racks per file.
+- If it is too big, split into several workspaces, one file each, for example 2 files with rack quantity 8. Name them "part 1 of 2" and show that quantities and totals add up to the BOM.
+- Identical servers that need no rack placement take one line item with `salesQuantity`.
+- Do not trim the XML by hand: DCSC rejects a modified file. Do not offer the Excel as a replacement: importing it lost rack quantity, rack contents and parts.
+
 ### Racks and switches
 
 - Racks that need switches or cables must start in a mode with network design ("HPC and AI - Systems"). General Purpose has no Auto-Connect.
@@ -122,7 +131,7 @@ The MCP can read supply status without a login. Pass `supply: true` to the `opti
 3. A Configuration ID error (`MTM5374-CM1 ... A2HP..A2JW`) comes from Lenovo's factory check on some storage controller setups. Check whether the ID is in the export, report it as a question for the Lenovo rep, and do not call the configuration broken or clean.
 4. A software-only workspace cannot be validated. Export it as a plain quote.
 5. Large rack builds can hit the 5-minute validation limit. Report "not confirmed", never "valid".
-6. **Export the workspace handle**, kind `reports`, which gives the XML and the Excel. Zero rule errors come first: a configuration with errors cannot be imported into Lenovo's quoting tools.
+6. **Export the workspace handle**, kind `reports`, which gives the XML and the Excel. The XML must be under 10 MB (section 7). Zero rule errors come first: a configuration with errors cannot be imported into Lenovo's quoting tools.
 7. **Open the XML on the website.** A re-import through the MCP is not proof: files that opened empty on the site have passed other checks. With Playwright available:
 
 ```js

@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import yauzl from 'yauzl';
 import { MAGIC_BYTES } from '../config/constants.js';
 import { parseCfxml } from '../domain/import.js';
+import { assertExportImportable } from '../domain/uploadLimit.js';
 import { errorMessage } from '../util/coerce.js';
 const OWNED_ARTIFACT = 'lenovo-dcsc-export';
 const OWNED_ARTIFACT_VERSION = 1;
@@ -161,6 +162,10 @@ export async function writeExportBundle(stream, fileName, config) {
             warnings.push('DCSC returned an empty archive. This usually means no export formats were accepted.');
         }
         const stagedMembers = await unzip(stagedZipPath, stagingDir, config);
+        for (const member of stagedMembers) {
+            if (/\.xml$/i.test(member.name))
+                assertExportImportable(readFileSync(member.path, 'utf8'));
+        }
         const finalZipPath = join(finalDir, `${safeName}.zip`);
         const members = stagedMembers.map((member) => ({
             ...member,
