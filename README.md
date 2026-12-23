@@ -77,7 +77,7 @@ model number …".
 
 ## Quick start
 
-Requires Node.js 22 or newer (Node 24 recommended), npm, Git, and access to this private repository. This is an unofficial integration and runs locally over stdio; no shared hosted service or Lenovo API key is required for the supported anonymous workflows.
+Requires Node.js 22.13 or newer (Node 24 recommended), npm and Git. This is an unofficial integration and runs locally over stdio; no shared hosted service or Lenovo API key is required for the supported anonymous workflows.
 
 ```bash
 git clone git@github.com:aho19/lenovo-dcsc-mcp.git
@@ -89,7 +89,7 @@ npm run smoke:stdio
 
 The smoke check starts the real MCP server, lists its tools and checks health without contacting Lenovo or using your saved sessions.
 
-Follow the [client setup guide](docs/client-setup.md) for **Claude Code, Claude Desktop, Codex**, and other stdio MCP clients. It includes copyable configurations, absolute-path guidance and separate persistent state for each client. Colleagues need repository access before cloning; the package is private and is not published to the public npm registry.
+Follow the [client setup guide](docs/client-setup.md) for **Claude Code, Claude Desktop, Codex**, and other stdio MCP clients. It includes copyable configurations and absolute-path guidance. The package is not published to the npm registry.
 
 Optional live check after installation:
 
