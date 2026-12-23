@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../src/config/schema.js';
 import { DcscService } from '../src/mcp/service.js';
-import { errorCustomizeWithAutoDerive } from '../src/domain/autoFix.js';
 import {
   fetchCtoVersions,
   fetchRuleVersions,
@@ -60,52 +59,6 @@ async function setupTestEnvironment() {
 function parse(reply: ToolReply): Record<string, unknown> {
   return JSON.parse(reply.content[0]?.text ?? '{}') as Record<string, unknown>;
 }
-
-describe('Error customize with auto-derive', () => {
-  it('errorCustomizeWithAutoDerive calls CTO endpoint by default', async () => {
-    const { service } = await setupTestEnvironment();
-    const sendSpy = vi.spyOn(service.http, 'send').mockResolvedValue({
-      raw: [{ id: 'config-1', status: 'OK' }],
-      status: 200,
-    } as never);
-
-    const res = await errorCustomizeWithAutoDerive(service.http, service.newCtx(), {
-      configurations: [{ id: 'cfg-1' }],
-    });
-
-    expect(sendSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        endpoint: 'ctos.errorCustomizeWithAutoDerive',
-        method: 'POST',
-        path: '/ctos/errorCustomizeWithAutoDerive',
-        body: { kind: 'json', value: { configurations: [{ id: 'cfg-1' }] } },
-      }),
-    );
-    expect(res).toEqual([{ id: 'config-1', status: 'OK' }]);
-  });
-
-  it('errorCustomizeWithAutoDerive calls LFO endpoint when mode is lfo', async () => {
-    const { service } = await setupTestEnvironment();
-    const sendSpy = vi.spyOn(service.http, 'send').mockResolvedValue({
-      raw: [],
-      status: 200,
-    } as never);
-
-    const res = await errorCustomizeWithAutoDerive(service.http, service.newCtx(), {
-      mode: 'lfo',
-      configurations: [],
-    });
-
-    expect(sendSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        endpoint: 'lfos.errorCustomizeWithAutoDerive',
-        method: 'POST',
-        path: '/lfos/errorCustomizeWithAutoDerive',
-      }),
-    );
-    expect(res).toEqual([]);
-  });
-});
 
 describe('Rule and table versions', () => {
   it('fetchCtoVersions fetches version list for a CTO product', async () => {

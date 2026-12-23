@@ -28,7 +28,7 @@ function setup(solutionMode = 'HPC and AI - Systems') {
   const configuration = raw(1);
   const session = service.sessions.create({
     locale: service.locale, solution, mode: 'cto', raw: configuration,
-    configurationId: configuration.id!, reduced: reduceConfiguration(configuration, configuration.id!), primed: true,
+    configurationId: configuration.id!, reduced: reduceConfiguration(configuration, configuration.id!), primed: true, autoCorrect: false,
   });
   const workspace = service.sessions.getWorkspace(session.id)!;
   workspace.nonRackArea = [{ id: session.configurationId, code: 'SERVER', type: 'server',

@@ -129,6 +129,11 @@ export function withPciWizardOption(raw: RawConfiguration, options: Obj[], optio
       ? { ...option, activate: true } : { ...candidate, activate: false })) } };
 }
 
+/** The slots an option fills, as changes the user made. */
+export function pciWizardParts(option: Obj): Array<{ section: string; code: string; quantity: number }> {
+  return rows(option['results']).map(slot => ({ section: String(slot['characterName']), code: String(slot['code']), quantity: 1 }));
+}
+
 /** The SPA includes the physical-slot map on export, deliberately omitting it on derive. */
 export function pciWizardWireFields(raw: RawConfiguration, purpose: 'derive' | 'export' = 'derive'): Obj {
   const options = pciWizardOptions(raw);

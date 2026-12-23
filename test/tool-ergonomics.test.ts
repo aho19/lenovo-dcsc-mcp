@@ -30,7 +30,7 @@ const pciFixture = JSON.parse(
 };
 
 const EXPECTED_TOOLS = [
-  'dcsc_auto_connect', 'dcsc_auto_fix', 'dcsc_basket_browse', 'dcsc_basket_set', 'dcsc_cabling_get', 'dcsc_cabling_set',
+  'dcsc_auto_connect', 'dcsc_basket_browse', 'dcsc_basket_set', 'dcsc_cabling_get', 'dcsc_cabling_set',
   'dcsc_category', 'dcsc_compare', 'dcsc_configuration_get', 'dcsc_configure', 'dcsc_export', 'dcsc_floor_set',
   'dcsc_import', 'dcsc_launch', 'dcsc_network_get', 'dcsc_network_set', 'dcsc_pdu_set', 'dcsc_power_get', 'dcsc_power_set',
   'dcsc_rack_add', 'dcsc_rack_edit', 'dcsc_rack_get', 'dcsc_rack_position_rule', 'dcsc_reconcile_workspace',
@@ -39,7 +39,7 @@ const EXPECTED_TOOLS = [
   'dcsc_virtual_container_get', 'dcsc_vlh_get', 'dcsc_vlh_set', 'dcsc_wizard_get', 'dcsc_wizard_set', 'dcsc_workspace_get',
 ];
 const MUTATING_TOOLS = [
-  'dcsc_auto_connect', 'dcsc_auto_fix', 'dcsc_basket_set', 'dcsc_cabling_set', 'dcsc_configure', 'dcsc_export', 'dcsc_floor_set',
+  'dcsc_auto_connect', 'dcsc_basket_set', 'dcsc_cabling_set', 'dcsc_configure', 'dcsc_export', 'dcsc_floor_set',
   'dcsc_import', 'dcsc_launch', 'dcsc_network_set', 'dcsc_pdu_set', 'dcsc_power_set', 'dcsc_rack_add', 'dcsc_rack_edit',
   'dcsc_reconcile_workspace', 'dcsc_recovery_export', 'dcsc_session_close', 'dcsc_settings_set', 'dcsc_storage_set', 'dcsc_undo',
   'dcsc_validate', 'dcsc_vlh_set', 'dcsc_wizard_set',
@@ -74,7 +74,6 @@ describe('MCP tool annotations, definition budget, workflow resource, handles an
     const { client } = await createConnectedHarness();
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
-    expect(tools).toHaveLength(41);
 
     let totalBytes = 0;
     for (const tool of tools) {
@@ -100,9 +99,6 @@ describe('MCP tool annotations, definition budget, workflow resource, handles an
     });
     expect(byName.get('dcsc_session_close')?.annotations).toMatchObject({
       readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false,
-    });
-    expect(byName.get('dcsc_auto_fix')?.annotations).toMatchObject({
-      readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true,
     });
     for (const name of MUTATING_TOOLS) {
       expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(false);

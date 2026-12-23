@@ -415,11 +415,20 @@ describe('mutation diff', () => {
     expect(diff.replaced).toEqual([
       expect.objectContaining({ from: 'BYW3', to: 'BYVW' }),
     ]);
+    expect(diff.replaced[0]).not.toHaveProperty('auto');
     expect(diff.added).toHaveLength(0);
     expect(diff.removed).toHaveLength(0);
     // The removal was implied by the swap, so it must not be flagged.
     expect(diff.autoChanges).toBe(0);
     expect(diff.price.delta).toBe(50);
+  });
+
+  it('marks a swap nobody asked for, with the number of parts on both sides', () => {
+    const diff = diffConfigurations({
+      beforeIndex: index([['BWJC', 'memory', 8], ['C4EA', 'memory', 0]]), afterIndex: index([['BWJC', 'memory', 0], ['C4EA', 'memory', 2]]),
+      beforeRaw: { totalPrice: 100 }, afterRaw: { totalPrice: 150 }, currency: 'USD', requested: new Set(['BN0N']),
+    });
+    expect(diff.replaced).toMatchObject([{ from: 'BWJC', to: 'C4EA', fromQty: 8, qty: 2, auto: true }]);
   });
 
   it('keeps an unavailable price unknown instead of reporting a zero delta', () => {

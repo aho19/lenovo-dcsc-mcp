@@ -19,10 +19,6 @@ export function racksCustomizePath(family: EndpointFamily): string {
   return `/${family}/racks/customize`;
 }
 
-export function errorCustomizeWithAutoDerivePath(family: EndpointFamily): string {
-  return `/${family}/errorCustomizeWithAutoDerive`;
-}
-
 export function exportXlsPath(family: EndpointFamily): string {
   return `/${family}/power/export_xls`;
 }

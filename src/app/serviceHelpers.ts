@@ -569,6 +569,7 @@ export function prepareConfigurationChanges(
     session.solution.solutionMode,
   );
   const editKinds = new Set<string>();
+  let hardwareEdit = false;
   let ordinaryStorageEdit = false;
   let raidModeChange = false;
   for (const change of changes) {
@@ -608,6 +609,7 @@ export function prepareConfigurationChanges(
       );
     }
     editKinds.add(tabType === 'software' ? 'software' : 'hardware');
+    if (tabType !== 'software' && tabType !== 'servicesAndor') hardwareEdit = true;
     const known = session.index.byCode.get(change.code) ?? [];
     if (known.length > 0 && !known.some((f) => f.section === ref.id)) {
       const where = known.map((f) => f.section).join(', ');
@@ -636,5 +638,5 @@ export function prepareConfigurationChanges(
     nodeRole: '',
   };
 
-  return { reduced: reducedForDerive, softwareEdit: editKinds.has('software') };
+  return { reduced: reducedForDerive, softwareEdit: editKinds.has('software'), hardwareEdit };
 }

@@ -167,8 +167,11 @@ describe('independent physical rack Copy service orchestration', () => {
   it('retains copy identity, placement, dependency, history and restart state', async () => {
     const { service, config, workspace, source, rackRaw } = setup(true);
     installAcceptedCopy(service, rackRaw);
+    const chosen = [{ at: 1, changes: [{ section: 'MEMORY', code: 'C0TQ', quantity: 16 }] }];
+    await service.sessions.transact(source.id, {}, async (_workspace, draft) => { draft!.intents = chosen; });
     const result = await service.copyRackItem(source.id, { expectedRevision: workspace.revision,
       ctx: service.newCtx() });
+    expect(result.copy.intents).toEqual(chosen);
     const copyId = result.copy.configurationId;
     const committedRevision = workspace.revision;
     const exported = buildExportData({ workspace, solution: workspace.solution, fileTypes: ['XML'],

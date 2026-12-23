@@ -71,6 +71,15 @@ describe('option search', () => {
   });
 });
 
+it('reports the parts DCSC removes when only a control changes', async () => {
+  const { service, call } = setup([drives('NONRAID', { results: [{ code: 'NV76', quantity: 2 }] })]);
+  vi.spyOn(service.http, 'send').mockResolvedValue({ raw: { configurations: [{ id: 'node', code: 'NODE', sliceCtoCode: 'NODE', type: 'server',
+    totalPrice: 80, tabs: [{ title: 'Storage', subTabs: [{ title: 'Drives', sections: [drives('NONRAID')] }] }] }] } } as never);
+  const changed = await call('dcsc_configure', { validationMode: 'expert' });
+  expect(changed).toMatchObject({ priceChange: -20, autoChanges: { removed: [{ code: 'NV76', qty: 2 }] } });
+  expect(changed).not.toHaveProperty('applied');
+});
+
 describe('dcsc_configure rule errors', () => {
   it('reports the errors left after a change, in readable form', async () => {
     const { call } = setup([drives('NONRAID', { errors: [

@@ -103,6 +103,8 @@ export interface CreateSessionInput {
   reduced: ReducedConfiguration;
   primed: boolean;
   configurable?: boolean | undefined;
+  /** Parts already asked for before the session opened, as in an imported file. */
+  intents?: ConfigIntent[] | undefined;
   label?: string | undefined;
   workspaceId?: string | undefined;
 }
@@ -406,7 +408,7 @@ export class SessionStore {
       configurable: input.configurable ?? true,
       index: buildIndex(canonicalRaw),
       revision: 1,
-      intents: [],
+      intents: input.intents ?? [],
       snapshots: [],
       createdAt: now,
       lastAccessAt: now,
