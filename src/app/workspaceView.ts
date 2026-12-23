@@ -7,7 +7,6 @@ import {
   projectWorkspaceSummary,
 } from '../model/workspaceProjection.js';
 import { unplacedManagedStorageComponentIds } from '../domain/storagePreferences.js';
-import { assertWorkspaceRevision } from './serviceHelpers.js';
 import { basketView, presentBaskets, type Basket } from './standalone.js';
 import type { Runtime } from './runtime.js';
 
@@ -168,10 +167,4 @@ export function inspectBaskets(rt: Runtime, request: { session: string; basket?:
       basket, next: { tool: TOOL, arguments: { session: workspace.id, view: 'baskets', basket } },
     })),
   };
-}
-
-export function assertCurrentWorkspaceRevision(rt: Runtime, handle: string, expected: number | undefined): WorkspaceSession {
-  const workspace = requireWorkspaceOf(rt, handle);
-  assertWorkspaceRevision(workspace, expected);
-  return workspace;
 }

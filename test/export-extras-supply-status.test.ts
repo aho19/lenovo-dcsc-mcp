@@ -11,7 +11,6 @@ import { reduceConfiguration } from '../src/domain/reduce.js';
 import { exportPowerXls, fetchShareUrl } from '../src/domain/exportExtras.js';
 import {
   fetchSupplyStatus,
-  fetchEsdInfo,
 } from '../src/domain/supplyStatus.js';
 import { registerImportExportTools } from '../src/mcp/importExportTools.js';
 import { registerConfigurationTools } from '../src/mcp/configurationTools.js';
@@ -148,7 +147,7 @@ describe('Export extras: power workbook and share URL', () => {
   });
 });
 
-describe('Supply status and ESD', () => {
+describe('Supply status', () => {
   it('fetchSupplyStatus retrieves shipping lead times from /supply/status', async () => {
     const { service } = await setupTestEnvironment();
     const sendSpy = vi.spyOn(service.http, 'send').mockResolvedValue({
@@ -177,38 +176,6 @@ describe('Supply status and ESD', () => {
     );
     expect(result.shippingStatus).toEqual(['30', '30', '60']);
     expect(result.code).toBe('4X77A08621');
-  });
-
-  it('fetchEsdInfo routes to /sst/esd/info and /sst/esd/alternative', async () => {
-    const { service } = await setupTestEnvironment();
-    const sendSpy = vi.spyOn(service.http, 'send').mockResolvedValue({
-      raw: { esdValid: true },
-      requestId: 'req-esd-1',
-    } as never);
-
-    const infoRes = await fetchEsdInfo(service.http, service.newCtx(), {
-      action: 'info',
-      payload: { partNumber: '7S1S002WWW' },
-    });
-    expect(infoRes.action).toBe('info');
-    expect(sendSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        endpoint: 'sst_esd_info',
-        path: '/sst/esd/info',
-      }),
-    );
-
-    const altRes = await fetchEsdInfo(service.http, service.newCtx(), {
-      action: 'alternative',
-      payload: { partNumber: '7S1S002WWW' },
-    });
-    expect(altRes.action).toBe('alternative');
-    expect(sendSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        endpoint: 'sst_esd_alternative',
-        path: '/sst/esd/alternative',
-      }),
-    );
   });
 });
 

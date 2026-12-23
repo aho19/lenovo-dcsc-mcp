@@ -2314,7 +2314,7 @@ Raw evidence is local and intentionally excluded from Git because exports and ca
 - `artifacts/release-results/20261016T041423Z/reports/`: 47 preserved result files; `preserved-report-index.json` maps original paths and hashes.
 - `artifacts/release-results/20261016T041423Z/runtime-artifacts.tar.gz`: complete frozen runtime evidence, SHA-256 `627fc0109074d11662501af7a8e6dff2e5e3364a26805f882551fc4660153d91`.
 - `artifacts/release-results/20261016T021139Z/storage-followup/native-iscsi-direct-run2/`: decisive fresh pre-export storage request, response and summary.
-- `artifacts/storage-diagnostics-2026-10-16/`: storage replay ledger, SAN-switch alias Management row, reference-solution payloads, GB300 power-panel probes and the live frontend bundle. Scripts are in `scripts/recon/`.
+- `artifacts/storage-diagnostics-2026-10-16/`: storage replay ledger, SAN-switch alias Management row, reference-solution payloads, GB300 power-panel probes and the live frontend bundle.
 - `artifacts/cleanup/cleanup-result.json` and `RESTORE.txt`: cleanup inventory and recovery instructions.
 
 All six temporary release worktrees and twelve temporary test directories were removed after archival and content verification, reclaiming about 12.9 GiB net. Old `/tmp/lenovo-dcsc-release-*` paths are historical and no longer exist. Their contents, excluding reinstallable `node_modules`, are recoverable from `artifacts/cleanup/temporary-copies.tar.gz` (SHA-256 `4d6704a9e88ca1900b0480a68d8ec4dc7d195eb0e93ac98c25bbc66cb61fbd0c`). The main working tree and original evidence were preserved. No old release job is still running; do not poll or restart old process/session handles.
