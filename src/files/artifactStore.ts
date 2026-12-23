@@ -17,6 +17,7 @@ import yauzl from 'yauzl';
 
 import { MAGIC_BYTES } from '../config/constants.js';
 import { parseCfxml } from '../domain/import.js';
+import { assertExportImportable } from '../domain/uploadLimit.js';
 import type { Config } from '../config/schema.js';
 import { errorMessage } from '../util/coerce.js';
 
@@ -231,6 +232,9 @@ export async function writeExportBundle(
     }
 
     const stagedMembers = await unzip(stagedZipPath, stagingDir, config);
+    for (const member of stagedMembers) {
+      if (/\.xml$/i.test(member.name)) assertExportImportable(readFileSync(member.path, 'utf8'));
+    }
     const finalZipPath = join(finalDir, `${safeName}.zip`);
     const members = stagedMembers.map((member) => ({
       ...member,

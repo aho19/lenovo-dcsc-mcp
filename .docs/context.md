@@ -69,6 +69,11 @@ Measured live in 2026-12, and in part read from the website's published code. Ea
   `systemFunctionList`.
 - **AI Express mode hides parts.** The SR675 V3 opens in it and then shows no H200, which Full Mode does offer.
 - **Asking for the product list of a product family always gets HTTP 500.** Search lists those products.
+- **DCSC cannot import a file over 10 MiB** (HTTP 413, "Maximum upload size exceeded"; measured 2026-12-23), but its
+  export writes larger ones: rack quantity 16 of an NVL72 rack gave 17 MB, because every copy becomes line items. The
+  XML carries a checksum, so it cannot be trimmed afterwards ("The XML is modified"). The Excel export of that design
+  is small and imports, but lost the rack quantity, the rack contents and 118 parts. So `dcsc_export` refuses such a
+  file and the design has to be split (`src/domain/uploadLimit.ts`).
 
 ## Verification
 

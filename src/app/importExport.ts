@@ -32,6 +32,7 @@ import {
 } from '../domain/reduce.js';
 import { applyLogicalGroups, type LogicalGroup } from '../domain/exportGroups.js';
 import { prepareImportFile } from '../domain/importFile.js';
+import { assertUploadable } from '../domain/uploadLimit.js';
 import { hydrateImportedLayout, mergeImportedState } from '../domain/importLayout.js';
 import { importedRackClones, RACK_CLONES_KEY, readRackClones } from '../domain/rackQuantity.js';
 import { parseStandaloneImportResponse } from '../domain/importStandalone.js';
@@ -157,6 +158,7 @@ export async function importConfig(rt: Runtime, opts: {
   const existing = opts.workspaceId ? rt.sessions.getWorkspace(opts.workspaceId) : undefined;
   if (opts.workspaceId && !existing) throw new Error(`Workspace ${opts.workspaceId} not found.`);
   const ctx = existing ? { ...opts.ctx, locale: existing.locale } : opts.ctx;
+  assertUploadable(opts.content, opts.fileName ?? 'configuration.xml');
   const file = prepareImportFile(opts.content, opts.fileName);
   const solution = await rt.resolveSolution(ctx, opts.solutionMode ?? existing?.solution.solutionMode ?? file.solutionMode);
 
