@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CATEGORY_KINDS, categoryInfo, searchCatalog, settingsGet, settingsSet, } from '../app/catalog.js';
 import { guard } from './toolSupport.js';
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
-const SEARCH_KINDS = ['products', 'tree', 'parts', 'preconfigured', 'sids', 'serviceProducts', 'software', 'specialty'];
+const SEARCH_KINDS = ['products', 'tree', 'parts', 'servers', 'preconfigured', 'sids', 'serviceProducts', 'software', 'specialty'];
 const paging = {
     offset: z.number().int().min(0).optional(),
     limit: z.number().int().min(1).max(50).optional(),
@@ -15,29 +15,29 @@ export function registerCatalogTools(server, service) {
         description: 'Returns the current country/language/currency and the available solution modes. Pass localeQuery (a country name, code or currency; empty for all) to list countries you can switch to.',
         inputSchema: {
             localeQuery: z.string().optional().describe('Filter countries, e.g. "Germany" or "EUR"; "" lists all.'),
-            limit: z.number().int().min(1).max(50).optional().describe('Maximum countries to list (default 20).'),
+            limit: z.number().int().min(1).max(50).optional().describe('Countries to list (default 20).'),
         },
     }, async (args) => guard(() => settingsGet(service, args), 'dcsc_settings_get failed'));
     server.registerTool('dcsc_settings_set', {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
         title: 'Set DCSC country, language and withdrawn-since date',
-        description: 'Sets the default country, language and currency for later launches and searches, and the withdrawn-since catalog date. Existing workspaces keep their own locale.',
+        description: 'Sets the default country, language and currency for later launches and searches, and the withdrawn-since date. Existing workspaces keep theirs.',
         inputSchema: {
             country: z.string().optional().describe('ISO country code, e.g. "US", "DE".'),
             language: z.string().optional().describe('Language code; defaults to the country default.'),
-            withdrawnSince: z.string().optional().describe('YYYY-MM-DD: also list products withdrawn since then. "" lists available products only.'),
+            withdrawnSince: z.string().optional().describe('YYYY-MM-DD: also list products withdrawn since then. "" for none.'),
         },
     }, async (args) => guard(() => settingsSet(service, args), 'dcsc_settings_set failed'));
     server.registerTool('dcsc_search', {
         annotations: READ_ONLY,
         title: 'Search the DCSC catalog',
-        description: 'Searches the catalog by kind: products (name, model or code), tree (browse categories), parts (part number or keyword; Lenovo reports no total, so fetched may be incomplete), preconfigured (CTO/LFO codes), sids (reference SIDs of a categoryId), serviceProducts (products that take service packs), software (software for a productCode), specialty.',
+        description: 'Searches the catalog by kind: products (name, model or code), tree (browse categories), parts (part number or keyword; fetched may be incomplete), servers (which servers offer a GPU or other PCI adapter), preconfigured (CTO/LFO codes), sids (reference SIDs of a categoryId), serviceProducts (products that take service packs), software (software for a productCode), specialty.',
         inputSchema: {
             kind: z.enum(SEARCH_KINDS),
-            query: z.string().optional().describe('Required for products and parts. preconfigured: part of a code.'),
+            query: z.string().optional().describe('Required for products, parts and servers. preconfigured: part of a code.'),
             type: z.enum(['CTO', 'LFO']).optional().describe('products: configure-to-order or preconfigured only.'),
             solutionMode: z.string().optional(),
-            categoryPath: z.array(z.string()).optional().describe('tree: breadcrumb, e.g. ["Servers", "Rack Server"]; omit for the top level.'),
+            categoryPath: z.array(z.string()).optional().describe('tree: e.g. ["Servers", "Rack Server"]; omit for the top level. servers: narrows the search.'),
             types: z.array(z.enum(['SOFTWARE', 'SERVICE', 'HARDWARE'])).min(1).optional().describe('parts'),
             mode: z.enum(['CTO', 'LFO']).optional().describe('parts, software: default CTO.'),
             includeSupplyStatus: z.boolean().optional().describe('parts: add supply status of the first match.'),

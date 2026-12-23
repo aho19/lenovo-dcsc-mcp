@@ -11,12 +11,14 @@ import { projectCatalogPage } from '../model/catalogPage.js';
 import { projectJsonPage } from '../model/pagedJson.js';
 import { shortDesc } from '../model/project.js';
 import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+import { fitRows } from '../util/fitRows.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import { searchServiceProducts, searchSoftwareForProduct } from '../domain/standalone.js';
 import { lookupParts, partSupplyStatus, pricingContext } from './standalone.js';
 import { logger } from '../http/trace.js';
 import { errorMessage } from '../util/coerce.js';
 import { launchTree, modesContaining } from './launch.js';
+import { serversWithAdapter } from './serversWithAdapter.js';
 import { buildIndex, searchFeatures } from '../model/index.js';
 /** What DCSC reports for configure-to-order systems, whose price depends on the configuration. */
 const PLACEHOLDER_PRICE = 0.01;
@@ -86,6 +88,7 @@ export async function searchCatalog(rt, args) {
         case 'products': return searchProducts(rt, args);
         case 'tree': return browseTree(rt, args);
         case 'parts': return searchParts(rt, args);
+        case 'servers': return serversWithAdapter(rt, { ...args, query: requireArg(args.query?.trim(), 'query', 'servers') });
         case 'preconfigured': return preconfiguredCodes(rt, args);
         case 'sids': return searchSids(rt, args);
         case 'specialty': return searchSpecialty(rt, args);
@@ -124,7 +127,7 @@ async function searchSoftware(rt, args) {
             ...pricingContext(ctx.locale.country, ctx.locale.currency), total: features.length },
     });
 }
-const NO_PRODUCT_HINT = 'No product name or code matches in this solution mode. For a component such as a GPU or drive, use kind parts, or view options on a launched product.';
+const NO_PRODUCT_HINT = 'No product name or code matches in this solution mode. For a GPU or other adapter, kind servers lists the servers that offer it. For other components, use kind parts, or view options on a launched product.';
 const PARTIAL_PRODUCT_HINT = 'No product matches every search term. These match only some of them.';
 async function searchProducts(rt, args) {
     const query = requireArg(args.query, 'query', 'products');
@@ -234,15 +237,6 @@ async function searchSids(rt, args) {
         ...(offset + rows.length < result.totalElements ? { next: continuation(rows.length) } : {}),
     }));
     return content;
-}
-/** Keeps the longest prefix of rows whose projection fits one page. */
-function fitRows(rows, project) {
-    const kept = [...rows];
-    while (kept.length > 1 && jsonBytes(project(kept)) > PAGE_BYTE_BUDGET)
-        kept.pop();
-    if (jsonBytes(project(kept)) > PAGE_BYTE_BUDGET)
-        throw new Error('A single result row exceeds the response budget.');
-    return project(kept);
 }
 /** Returns a raw upstream value whole when it fits one page, otherwise pages it by path, offset and limit. */
 function boundedRaw(tool, args, value, paging) {

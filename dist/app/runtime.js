@@ -71,6 +71,8 @@ export class Runtime {
     featureSpecCache = new AsyncTtlCache(SUPPLY_TTL_MS);
     /** Products opened only to look for a part, kept so that launching them next needs no second request. */
     launchTrees = new AsyncTtlCache(LAUNCH_TREE_TTL_MS);
+    /** The PCI tab of each server, by locale, solution mode and product. */
+    offeredAdapters;
     #modes;
     #catalog;
     #fabric;
@@ -83,6 +85,7 @@ export class Runtime {
         const files = new MetadataCache(config);
         this.#modes = new AsyncTtlCache(CATALOG_TTL_MS, { name: `modes|${config.host}`, files });
         this.#catalog = new AsyncTtlCache(CATALOG_TTL_MS, { name: `catalog|${config.host}`, files });
+        this.offeredAdapters = new AsyncTtlCache(CATALOG_TTL_MS, { name: `adapters|${config.host}`, files });
         this.#fabric = new AsyncTtlCache(CATALOG_TTL_MS, { name: `fabric|${config.host}`, files });
         const persisted = loadSessions(this.sessions, config);
         this.sessions.setPersistenceWriter(createPersistenceWriter(config));

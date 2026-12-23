@@ -1,5 +1,6 @@
 import type { Config, Locale, SolutionContext } from '../config/schema.js';
 import { type Catalog } from '../domain/catalog.js';
+import type { OfferedAdapter } from '../domain/adapterOffers.js';
 import { type FabricOptions } from '../domain/fabric.js';
 import { type ExportFileType } from '../domain/reduce.js';
 import { type SolutionModeInfo } from '../domain/context.js';
@@ -42,6 +43,8 @@ export declare class Runtime {
     readonly featureSpecCache: AsyncTtlCache<Map<string, FeatureSpecSummary | undefined>>;
     /** Products opened only to look for a part, kept so that launching them next needs no second request. */
     readonly launchTrees: AsyncTtlCache<RawConfiguration>;
+    /** The PCI tab of each server, by locale, solution mode and product. */
+    readonly offeredAdapters: AsyncTtlCache<OfferedAdapter[]>;
     constructor(config: Config);
     get locale(): Locale;
     /** Overrides the process locale for subsequent newCtx/launch calls. */

@@ -64,7 +64,13 @@ export type SearchArgs = ({
     includeSupplyStatus?: boolean | undefined;
     supplyStatusType?: string | undefined;
     solutionMode?: string | undefined;
-} & Paging & Fingerprinted) | ({
+} & Paging & Fingerprinted) | {
+    kind: 'servers';
+    query: string;
+    categoryPath?: string[] | undefined;
+    offset?: number | undefined;
+    solutionMode?: string | undefined;
+} | ({
     kind: 'preconfigured';
     query?: string | undefined;
 } & Paging & Fingerprinted) | ({
