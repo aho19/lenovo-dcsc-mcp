@@ -12,6 +12,7 @@ import { assertWorkspaceRevision, linkedGroup } from '../app/serviceHelpers.js';
 import { PAGE_BYTE_BUDGET, RESPONSE_BYTE_BUDGET } from '../config/constants.js';
 import { MEMORY_SECTION } from '../domain/autoCorrect.js';
 import type { FeatureSpecSummary } from '../domain/featureDetails.js';
+import { priceBreakdown } from '../domain/priceBreakdown.js';
 import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
 import { resolveSection } from '../model/index.js';
@@ -101,8 +102,10 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
                 revision: workspace.revision, index: session.index, tab: args.tab, currency: session.locale.currency,
               });
             }
-            const listed = await lookUpOptions(service, session, { ...args, filter });
-            return args.view === 'selections' ? { ...listed, totalPrice: configurationListPrice(session.raw), ...recalculationWarning } : listed;
+            if (args.view === 'options') return lookUpOptions(service, session, { ...args, filter });
+            const isWholeList = args.offset === 0 && !args.query && !args.section && !args.tab;
+            const price = { totalPrice: configurationListPrice(session.raw), ...(isWholeList ? { priceBreakdown: priceBreakdown(session.raw, session.mode) } : {}) };
+            return { ...price, ...await lookUpOptions(service, session, { ...args, filter }, PAGE_BYTE_BUDGET - jsonBytes(price)), ...recalculationWarning };
           }
           case 'features': {
             if (!args.codes) throw new Error('codes is required for view features.');

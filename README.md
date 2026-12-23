@@ -513,6 +513,8 @@ serialization evidence; current catalog prices require contemporaneous compariso
 
 ## Limits and risks
 
+- **Where the price goes.** `dcsc_configuration_get` view `selections` returns `priceBreakdown`: the hardware,
+  software and service lines of the Lenovo quote for one unit. They add up to `totalPrice`, with `notItemised` if DCSC charges more than its lines show.
 - **List prices only, and not a quote.** Anonymous responses carry list price
   for one country and currency. Partner and bid pricing sit behind
   `/lbp/*`, which requires a Lenovo ID. Missing or unavailable prices remain null;
