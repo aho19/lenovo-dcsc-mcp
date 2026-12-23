@@ -1,0 +1,1 @@
+In Lenovo DCSC, configure an SR630 V4 with four H200 NVL GPUs, 24x 3.5-inch hard drives and 16TB of memory, total list price under $50,000.

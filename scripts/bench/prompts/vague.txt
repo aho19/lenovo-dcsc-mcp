@@ -1,0 +1,1 @@
+We're a 50 person company and want to run our own AI chatbot on a local LLM, on a Lenovo server. What should we buy and what does it cost? Use DCSC and give me something we could order.

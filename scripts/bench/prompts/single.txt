@@ -1,0 +1,1 @@
+build an SR650V4 in DCSC with the following specs: two 24c CPUs, 16x 64G, two 960G M2 hot swap front, 2x7.68T NVMe, B3220, 2x25G OCP. Only use the immediately available part.
