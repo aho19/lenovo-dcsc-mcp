@@ -6,12 +6,12 @@ cd "$(dirname "$0")/.."
 git fetch -q origin release
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-cp -r plugin/.claude-plugin dist LICENSE package.json package-lock.json "$out"
+cp -r plugin/.claude-plugin plugin/skills dist LICENSE package.json package-lock.json "$out"
 # Claude Code installs the dependencies from these two files when it installs the plugin.
 (cd "$out" && npm pkg delete devDependencies scripts files && npm install --package-lock-only --ignore-scripts --no-audit --no-fund >/dev/null)
 
 export GIT_INDEX_FILE="$out/.git-index"
-git --work-tree="$out" add -A -- .claude-plugin dist LICENSE package.json package-lock.json
+git --work-tree="$out" add -A -- .claude-plugin skills dist LICENSE package.json package-lock.json
 tree=$(git write-tree)
 if [ "$tree" = "$(git rev-parse 'origin/release^{tree}')" ]; then
   echo 'The release branch already has this build.' >&2
