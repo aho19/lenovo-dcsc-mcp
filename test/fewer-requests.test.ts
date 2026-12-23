@@ -110,6 +110,30 @@ describe('recalculation after launch', () => {
     expect(count('/autoDerive')).toBe(derives);
   });
 
+  it('applies hardware and software changes of one call in the two editing contexts of DCSC, as one step to undo', async () => {
+    const { service, call, launch } = setup(async () => tree(250, [memory], 2));
+    const { session } = await launch() as { session: string };
+    await call('dcsc_configuration_get', { session, view: 'summary' });
+    const { revision, intents } = service.sessions.get(session)!;
+    vi.mocked(service.http.send).mockClear();
+    await call('dcsc_configure', { session, changes: [{ section: 'OS', code: 'OS1', quantity: 2 }, { section: 'PARTS', code: 'MEM1', quantity: 3 }] });
+    const derives = vi.mocked(service.http.send).mock.calls.map(([request]) => request).filter(({ path }) => path.endsWith('/autoDerive'));
+    const deltas = derives.map(({ query, body }) => [query?.['isCustomizeOSSoftware'] === true,
+      (body as unknown as { value: { configurations: Array<{ delta: { featureCode: string } }> } }).value.configurations[0]!.delta.featureCode]);
+    expect(deltas).toEqual([[false, 'MEM1'], [true, 'OS1']]);
+    expect(service.sessions.get(session)!.revision).toBe(revision + 1);
+    await call('dcsc_undo', { session, action: 'undo', scope: 'configuration' });
+    expect(service.sessions.get(session)!.intents).toEqual(intents);
+  });
+
+  it('names the section of a part when the section is wrong, and the way on when the configuration lacks the part', async () => {
+    const { handlers, launch } = setup(async () => tree(250, [memory], 2));
+    const { session } = await launch();
+    const refusal = async (code: string) => (await handlers.get('dcsc_configure')!({ session, changes: [{ section: 'T1KB', code, quantity: 1 }] })).content[0]!.text;
+    expect(await refusal('MEM1')).toContain('MEM1 is in parts.parts.');
+    expect(await refusal('7S1S000JWW')).toContain('dcsc_basket_set');
+  });
+
   it('refuses more lookups than a launch reply can hold before it opens anything', async () => {
     const { service, handlers } = setup(async () => tree(250, [memory], 2));
     const refused = await handlers.get('dcsc_launch')!({ mode: 'cto', productCode: Array(3).fill('NODE'), find: Array(6).fill('RDIMM') });

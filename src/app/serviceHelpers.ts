@@ -18,7 +18,7 @@ import {
   isStorageRaidModeChange,
   storageWizardSections,
 } from '../domain/storageWizard.js';
-import { buildIndex, resolveSection, suggestSections } from '../model/index.js';
+import { buildIndex, resolveSection } from '../model/index.js';
 import type { RawConfiguration } from '../model/types.js';
 import type { ConfigSession, WorkspaceSession } from '../model/session.js';
 import { SessionConflictError, type SessionStore } from '../session/SessionStore.js';
@@ -574,11 +574,12 @@ export function prepareConfigurationChanges(
   let raidModeChange = false;
   for (const change of changes) {
     const ref = resolveSection(session.index, change.section);
+    const known = session.index.byCode.get(change.code) ?? [];
     if (!ref) {
-      throw new Error(
-        `Unknown section "${change.section}" for feature ${change.code}. ` +
-          `Candidates: ${suggestSections(session.index, change.section).join('; ')}`,
-      );
+      throw new Error(`Unknown section "${change.section}". ` + (known.length > 0
+        ? `${change.code} is in ${known.map((f) => f.section).join(', ')}.`
+        : `This configuration does not offer ${change.code} either: look parts up with dcsc_configuration_get view options, ` +
+          'or change a software or services basket with dcsc_basket_set.'));
     }
     if (ref.subTab === 'Riser Card' && pciWizardOptions(session.raw).length > 0) {
       throw new Error(
@@ -610,7 +611,6 @@ export function prepareConfigurationChanges(
     }
     editKinds.add(tabType === 'software' ? 'software' : 'hardware');
     if (tabType !== 'software' && tabType !== 'servicesAndor') hardwareEdit = true;
-    const known = session.index.byCode.get(change.code) ?? [];
     if (known.length > 0 && !known.some((f) => f.section === ref.id)) {
       const where = known.map((f) => f.section).join(', ');
       throw new Error(
@@ -627,7 +627,7 @@ export function prepareConfigurationChanges(
 
   if (editKinds.size > 1)
     throw new Error(
-      'Apply software edits separately from hardware/service edits so DCSC receives the correct editing context.',
+      'Linked copies take software changes in a dcsc_configure call of their own, apart from hardware and services.',
     );
   if (raidModeChange) reduced.sections = clearStorageRaidSections(session.raw, reduced.sections);
   if (ordinaryStorageEdit) reduced.storageWizardOption = null;
