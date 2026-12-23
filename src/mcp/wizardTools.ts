@@ -2,6 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { projectJsonPage } from '../model/pagedJson.js';
 import type { DcscService } from './service.js';
+import { PAGE_BYTE_BUDGET } from '../config/constants.js';
+import { jsonBytes } from '../util/jsonBytes.js';
 import { writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 
@@ -11,7 +13,7 @@ export function registerWizardTools(server: McpServer, service: DcscService): vo
   server.registerTool('dcsc_wizard_get', {
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     title: 'Read the PCI or storage wizard',
-    description: 'Lists the native wizard options, adapter or storage groups and current selections. Follow continuations.',
+    description: 'Lists the native wizard options and current selections. Follow continuations.',
     inputSchema: {
       session: z.string(),
       wizard: z.enum(WIZARDS),
@@ -21,12 +23,17 @@ export function registerWizardTools(server: McpServer, service: DcscService): vo
       expectedRevision: z.number().int().min(1).optional().describe('From a continuation.'),
     },
   }, async args => guard(async () => {
-    if (args.path.length > 0 && args.expectedRevision === undefined) {
-      throw new Error('Follow a revision-bound dcsc_wizard_get continuation.');
-    }
     const report = args.wizard === 'pci'
       ? service.inspectPciWizard(args.session, args.expectedRevision)
       : service.inspectStorageWizard(args.session, args.expectedRevision);
+    if ('parts' in report && args.path.length === 0) {
+      const { available, options, parts } = report;
+      const complete = { ...writeHeader(service, args.session), available, options, parts };
+      if (jsonBytes(complete) <= PAGE_BYTE_BUDGET) return complete;
+    }
+    if (args.path.length > 0 && args.expectedRevision === undefined) {
+      throw new Error('Follow a revision-bound dcsc_wizard_get continuation.');
+    }
     return { session: report.session, workspace: report.workspace, revision: report.workspaceRevision,
       ...projectJsonPage(report, { tool: 'dcsc_wizard_get',
         arguments: { session: args.session, wizard: args.wizard, expectedRevision: report.workspaceRevision },
@@ -38,14 +45,14 @@ export function registerWizardTools(server: McpServer, service: DcscService): vo
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     title: 'Change the PCI or storage wizard',
     description:
-      'pci: select optionId, with all riser row changes in one call. storage: select optionId, clear it with null, or set one component with feature. Use choices from dcsc_wizard_get; linked copies update together.',
+      'pci: select optionId, with all riser row changes in one call and one slot code per section. storage: select optionId, clear it with null, or set one component with feature. Use choices from dcsc_wizard_get; linked copies update together.',
     inputSchema: {
       session: z.string(),
       wizard: z.enum(WIZARDS),
       expectedRevision: z.number().int().min(1),
       optionId: z.string().min(1).nullable().describe('Wizard option (configId). Null clears the storage option.'),
       rows: z.array(z.object({
-        rowId: z.string().describe('adapterSlots[].lineNumber'),
+        rowId: z.string(),
         enabled: z.boolean().optional().describe('Set true to use an unchecked row.'),
         slotCodes: z.array(z.string().min(1)).min(1).max(32).optional(),
       }).strict()).min(1).max(32).optional().describe('pci: riser changes, in order.'),

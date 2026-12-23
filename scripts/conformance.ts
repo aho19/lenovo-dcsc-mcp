@@ -641,9 +641,9 @@ async function main(): Promise<void> {
       JSON.stringify(pduSet.json).slice(0, 180));
 
     const pciChoices = await track('dcsc_wizard_get', { session, wizard: 'pci' });
-    const pciPage = pciChoices.json as { revision?: number; items?: Array<{ key: string; value?: unknown }> };
+    const pciPage = pciChoices.json as { revision?: number; available?: unknown };
     check('dcsc_wizard_get reports native PCI availability', !pciChoices.isError &&
-      typeof pciPage.items?.find(item => item.key === 'available')?.value === 'boolean', JSON.stringify(pciChoices.json).slice(0, 180));
+      typeof pciPage.available === 'boolean', JSON.stringify(pciChoices.json).slice(0, 180));
     const invalidPci = await track('dcsc_wizard_set', { session, wizard: 'pci',
       expectedRevision: pciPage.revision, optionId: '__invalid_pci_option__' });
     check('dcsc_wizard_set rejects unavailable PCI option IDs', invalidPci.isError === true, JSON.stringify(invalidPci.json).slice(0, 180));

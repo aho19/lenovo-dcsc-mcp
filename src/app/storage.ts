@@ -6,6 +6,7 @@ import {
   type StorageWizardChange,
 } from '../domain/storageWizard.js';
 import {
+  pciWizardChoices,
   pciWizardOptions,
   pciWizardParts,
   stagePciWizardChange,
@@ -121,10 +122,9 @@ export function inspectPciWizard(rt: Runtime, handle: string, expectedWorkspaceR
   const resolved = requireConfiguration(rt.sessions, handle, 'PCI wizard requires one configuration handle.');
   assertWorkspaceRevision(resolved.workspace, expectedWorkspaceRevision);
   const group = linkedGroup(resolved.workspace, resolved.session.configurationId);
-  const options = pciWizardOptions(resolved.session.raw);
   return { session: resolved.session.id, workspace: resolved.workspace.id, workspaceRevision: resolved.workspace.revision,
-    configurationRevision: resolved.session.revision, available: options.length > 0,
-    affectedConfigurationIds: group.memberIds, options };
+    configurationRevision: resolved.session.revision, affectedConfigurationIds: group.memberIds,
+    ...pciWizardChoices(resolved.session.raw) };
 }
 
 export async function setPciWizard(rt: Runtime, handle: string, edit: PciWizardEdit, expectedWorkspaceRevision: number, ctx: RequestCtx) {

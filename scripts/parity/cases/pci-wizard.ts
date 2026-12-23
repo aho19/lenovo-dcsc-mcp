@@ -15,7 +15,6 @@ const INITIAL_SLOTS = [{ code: 'C3R4', adapterCode: '' }, { code: 'C3R9', adapte
 
 const object = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {};
 const rows = (value: unknown): Json[] => Array.isArray(value) ? value.map(object) : [];
-const values = (page: Json): Json => Object.fromEntries(rows(page['items']).map(item => [String(item['key']), item['value']]));
 const slots = (raw: Json) => rows(object(pciWizardWireFields(raw as RawConfiguration)['pciWizardOption'])['results'])
   .map(result => ({ code: result['code'], adapterCode: result['adapterCode'] ?? '' }))
   .sort((left, right) => String(left.code).localeCompare(String(right.code)));
@@ -51,8 +50,7 @@ export async function runPciWizard(h: Harness, linked: boolean): Promise<void> {
 
   const before = await step('edit', async () => {
     const before = await mcp.call('dcsc_wizard_get', { wizard: 'pci', session });
-    compare('wizard-available', true, values(before)['available']);
-    await mcp.call('dcsc_wizard_get', { wizard: 'pci', session, expectedRevision: before['revision'], path: ['options', '0', 'adapterSlots'] });
+    compare('wizard-available', true, before['available']);
     await mcp.call('dcsc_wizard_set', { wizard: 'pci', session, expectedRevision: before['revision'], optionId: OPTION_ID, rows: [{ rowId: '2', enabled: true }] });
     compare('slot-selected', expected, slots(current()));
     return before;
