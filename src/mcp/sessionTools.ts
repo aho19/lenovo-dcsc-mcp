@@ -81,7 +81,8 @@ export function registerSessionTools(server: McpServer, service: DcscService): v
         session: z.string().optional().describe('Existing workspace to add to, or the configuration for mode unconfigured.'),
         expectedRevision,
         label: z.string().optional(),
-        solutionMode: z.string().optional(),
+        solutionMode: z.string().optional()
+          .describe('Racks with switches or cables need one with networkDesign.'),
         replace: z.boolean().optional().default(false).describe('Software and services: reset the basket.'),
         refresh: z.boolean().optional().default(false).describe('Software and services: reload the catalog and keep selections.'),
         productQuantity: z.number().int().min(1).max(9999).optional().default(1).describe('Services: serviced product quantity.'),

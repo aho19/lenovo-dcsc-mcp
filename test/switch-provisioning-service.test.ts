@@ -10,7 +10,7 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/parity/switch-provis
 const graphFixture = JSON.parse(readFileSync(new URL('./fixtures/parity/browser-auto-switch-cabling.json', import.meta.url), 'utf8'));
 const services: DcscService[] = [];
 afterEach(async () => { await Promise.all(services.splice(0).map(service => service.close())); });
-function setup(failAt = '') {
+function setup(failAt = '', layoutErrors: Obj[] = []) {
   const service = new DcscService(ConfigSchema.parse({ files: { persistSessions: false }, logLevel: 'silent' }));
   services.push(service);
   const solution = { solutionMode: 'HPC and AI - Systems', masterSlices: ['HPCGP', 'HPCRYO', 'HPCGPALL', 'HPCGPRYO'] };
@@ -44,7 +44,7 @@ function setup(failAt = '') {
       const item = items.find(value => value.id !== 'server-1' && value.id !== 'manual-switch-1')!;
       generatedId = String(item.id);
       item.position = 6;
-      raw = { rackArea: racks, nonRackArea: [], connections: [{ ...graphFixture.connection, destinationId: generatedId }] };
+      raw = { rackArea: racks, nonRackArea: [], connections: [{ ...graphFixture.connection, destinationId: generatedId }], errors: layoutErrors };
     } else if (request.endpoint === 'workspace_autoDerive') {
       raw = { configurations: [{ ...fixture.launch, id: generatedId, totalPrice: 1450, quantity: 1 }],
         autoDerivedResults: [{ id: 'derived-installation', appliedConfigurations: [generatedId] }] };
@@ -91,6 +91,11 @@ it('provisions a separate switch, accepts authoritative placement, derives and e
   await service.runAutoConnect(workspace.id, service.newCtx(), workspace.revision);
   expect(calls.filter(call => call.endpoint === 'automatic_switch_launch')).toHaveLength(1);
   expect(workspace.configurations.size).toBe(4);
+});
+
+it('passes on why DCSC rejects the layout with a generated switch', async () => {
+  const { service, workspace } = setup(undefined, [{ code: '102', message: 'There are no compatible cables' }]);
+  await expect(service.runAutoConnect(workspace.id, service.newCtx(), workspace.revision)).rejects.toThrow('There are no compatible cables');
 });
 
 it('launches a calculated switch option once however many switches it requires', async () => {

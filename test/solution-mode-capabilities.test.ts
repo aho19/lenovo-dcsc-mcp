@@ -29,8 +29,8 @@ async function inspectModes(raw: unknown) {
 describe('website mode capability discovery', () => {
   it('lists the modes with their UI labels', async () => {
     expect((await inspectModes(modes)).solutionModes).toEqual([
-      { mode: 'General Purpose', description: 'General Purpose' },
-      { mode: 'HPC and AI - Systems', description: 'AI & HPC – ThinkSystem Hardware' },
+      { mode: 'General Purpose', description: 'General Purpose', networkDesign: false },
+      { mode: 'HPC and AI - Systems', description: 'AI & HPC – ThinkSystem Hardware', networkDesign: true },
     ]);
   });
 });

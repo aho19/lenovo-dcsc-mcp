@@ -222,7 +222,8 @@ and keep the query and filters.
 **Auto-connect settings** are optional partial edits, e.g.
 `dcsc_auto_connect(session, settings: {autoAddPDU: false})`; omitted fields keep
 their value, and a rejected operation leaves settings and connections unchanged.
-An empty connection result does not prove a networking design works.
+An empty connection result does not prove a networking design works. Auto-Connect
+rebuilds every cable: `removedManualCables` counts the ones made by hand that it dropped.
 
 **Standalone services** support one serviced product with one base package plus
 independent add-on families, kept separate from hardware and software baskets
@@ -303,10 +304,10 @@ All settings take `DCSC_`-prefixed env vars, or a JSON file at
 launches. It resets to configuration on restart; saved workspaces retain their own
 country/currency. `dcsc_session_list` reports the active default separately from config.
 
-`dcsc_settings_get` returns the website labels and function flags for each mode.
-The captured AI/HPC mode enables Preferences, Auto Connect and Auto Arrange; General
-Purpose disables those UI controls. Build networking solutions in the appropriate
-mode from the start. Importing a General Purpose CFXML can restore its original mode.
+`dcsc_settings_get` returns the website label of each mode and whether it has network
+design (`networkDesign`): network preferences and Auto-Connect. General Purpose does
+not, as on the website, and `dcsc_auto_connect` says so there. Build racks with
+switches or cables in a mode that has it from the start. Importing a General Purpose CFXML can restore its original mode.
 
 | Variable | Default | Notes |
 |---|---|---|

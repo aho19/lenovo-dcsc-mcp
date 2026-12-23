@@ -46,7 +46,7 @@ describe('configuration topology preferences', () => {
     const choices = listTopologyConnectors(rawConfiguration, baseFabric, 'topology:1GbE_Copper');
     expect(choices).toHaveLength(2);
     const selected = buildSelectedTopologies(rawConfiguration, baseFabric, {
-      topology: '1GbE_Copper', networkName: 'network-type:Management', connectorIds: [choices[1]!.id],
+      topology: '1GbE_Copper', networkName: 'network-type:Management', ports: [choices[1]!.id],
     });
     expect(selected.Storage).toEqual({ futureSelection: 'preserved' });
     expect(selected.Management).toEqual({
@@ -72,7 +72,7 @@ describe('configuration topology preferences', () => {
   it('does not silently select among multiple compatible connectors', () => {
     expect(() => buildSelectedTopologies(rawConfiguration, baseFabric, {
       topology: '1GbE_Copper', networkName: 'Management',
-    })).toThrow(/multiple compatible connectors.*connectorIds or ports/i);
+    })).toThrow(/multiple compatible connectors.*ports/i);
     const selected = buildSelectedTopologies(rawConfiguration, baseFabric, {
       topology: '1GbE_Copper', networkName: 'Management', ports: ['RJ45:1'],
     });
@@ -275,9 +275,9 @@ it('supports the captured category-only cable selection by explicitly clearing t
   expect(() => buildWorkspaceNetworkPreferences(fabric, [{ ...selection, leafCableColor: '' }])).toThrow('Centralized');
 });
 
-it.each([{ ports: [] }, { connectorIds: [] }])('clears a network only when an empty selection is explicit: %j', selectors => {
+it('clears a network only when an empty selection is explicit', () => {
   const selected = buildSelectedTopologies(rawConfiguration, baseFabric, {
-    topology: '1GbE_Copper', networkName: 'Management', ...selectors,
+    topology: '1GbE_Copper', networkName: 'Management', ports: [],
   });
   expect(selected.Storage).toEqual(rawConfiguration.selectedTopologies.Storage);
   expect(selected.Management).toMatchObject({ selectedConnectors: [], connectors: 0, maxConnectors: 0 });

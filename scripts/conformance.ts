@@ -1206,6 +1206,7 @@ async function main(): Promise<void> {
   }
 
   const networkCatalog = await track('dcsc_network_get', {
+    solutionMode: 'HPC and AI - Systems',
     collection: 'networkTypes',
     limit: 50,
   });
@@ -1270,10 +1271,10 @@ async function main(): Promise<void> {
     }
   }
 
-  const design = await track('dcsc_launch', { productCode: ctoCode, mode: 'cto', label: 'conformance-design' });
+  const design = await track('dcsc_launch', { productCode: ctoCode, mode: 'cto', solutionMode: 'HPC and AI - Systems', label: 'conformance-design' });
   const designSession = (design.json as { session?: string }).session;
   const designWorkspace = (design.json as { workspace?: string }).workspace;
-  const rival = await track('dcsc_launch', { productCode: ctoCode, mode: 'cto', label: 'conformance-rival' });
+  const rival = await track('dcsc_launch', { productCode: ctoCode, mode: 'cto', solutionMode: 'HPC and AI - Systems', label: 'conformance-rival' });
   const rivalSession = (rival.json as { session?: string }).session;
   if (designSession && designWorkspace && rivalSession) {
     const proposed = await track('dcsc_reconcile_workspace', {
@@ -1346,7 +1347,7 @@ async function main(): Promise<void> {
           topology: topologyChoice.topology,
           networkName: topologyChoice.networkName,
           ...(topologyChoice.connectorId !== undefined
-            ? { connectorIds: [topologyChoice.connectorId] }
+            ? { ports: [topologyChoice.connectorId] }
             : {}),
           autoConnect: false,
         },

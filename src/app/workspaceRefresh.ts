@@ -36,7 +36,7 @@ import {
   readConnectionGraph,
   readSwitchMap,
   projectConnectionGraph,
-  type AutoConnectResult,
+  type CompletedAutoConnect,
 } from '../domain/cabling.js';
 import { physicalIds } from '../domain/workspaceReferences.js';
 import { layoutToggleOverrides } from '../domain/floor.js';
@@ -307,10 +307,13 @@ export async function provisionSwitchesDraft(rt: Runtime, ws: WorkspaceSession, 
   if (opts.deferLayout) return;
   const layout = await customizeLayout(rt.http, context, workspaceCablingPayload(ws),
     { autoArrange: true, autoConnect: true, cogValidation: true, ...layoutToggleOverrides(ws.serverState) });
+  const errors = [layout.rawState.errors ?? [], layout.errors].flat();
+  if (errors.length > 0) {
+    throw new Error(`DCSC rejected the layout with the switches it added, so nothing was changed: ${JSON.stringify(errors).slice(0, 1500)}`);
+  }
   if (!Array.isArray(layout.rawState.rackArea) || !Array.isArray(layout.rawState.nonRackArea) ||
-      !Array.isArray(layout.rawState.connections) || layout.errors.length > 0 ||
-      layout.rawState.errors && (!Array.isArray(layout.rawState.errors) || layout.rawState.errors.length > 0)) {
-    throw new Error('DCSC rejected or returned an incomplete generated switch layout. Workspace was not committed.');
+      !Array.isArray(layout.rawState.connections)) {
+    throw new Error('DCSC returned an incomplete layout for the switches it added, so nothing was changed.');
   }
   for (const id of generatedIds) {
     const count = (items: RackObject[]): number => items.reduce((total, item) => total + (item.id === id ? 1 : 0) +
@@ -327,8 +330,21 @@ export async function provisionSwitchesDraft(rt: Runtime, ws: WorkspaceSession, 
   await deriveNetworkDraft(rt, ws, ctx);
 }
 
+export async function requireNetworkDesign(rt: Runtime, workspace: WorkspaceSession): Promise<void> {
+  if (!await rt.lacksNetworkDesign(workspace)) return;
+  throw new Error(`${workspace.solution.solutionMode} mode has no Auto-Connect or network preferences, as on the website. Launch the products again, ` +
+    'or import the file again, with a solutionMode that has networkDesign (see dcsc_settings_get) before building the rack: there Auto-Connect adds ' +
+    'the switches, PDUs and cables. For products only this mode offers, add the switch with dcsc_launch and the cables with dcsc_cabling_set.');
+}
+
+export const countManualCables = (workspace: WorkspaceSession): number =>
+  readConnectionGraph(workspace.serverState).filter(row => (row as { type?: unknown }).type === 'MANUAL').length;
+
 export async function autoConnectDraft(rt: Runtime, ws: WorkspaceSession, ctx: RequestCtx, seedConnections?: readonly unknown[],
-  manualCableSelection?: ReturnType<typeof planNativeManualCableSelection> | Array<ReturnType<typeof planNativeManualCableSelection>>): Promise<AutoConnectResult> {
+  manualCableSelection?: ReturnType<typeof planNativeManualCableSelection> | Array<ReturnType<typeof planNativeManualCableSelection>>): Promise<CompletedAutoConnect> {
+  const manualCables = countManualCables(ws);
+  const isStale = ws.serverState.connectionGraphInvalidation !== undefined;
+  if (seedConnections === undefined && !isStale) await requireNetworkDesign(rt, ws);
   const settings = readAutoConnectSettings(ws.serverState);
   const automaticSwitches = settings.autoAddSwitch === true && ws.solution.solutionMode === 'HPC and AI - Systems';
   if (automaticSwitches && seedConnections === undefined) await provisionSwitchesDraft(rt, ws, ctx);
@@ -375,7 +391,7 @@ export async function autoConnectDraft(rt: Runtime, ws: WorkspaceSession, ctx: R
     await deriveNetworkDraft(rt, ws, ctx);
   }
   delete ws.serverState.connectionGraphInvalidation;
-  return result;
+  return { ...result, removedManualCables: Math.max(0, manualCables - countManualCables(ws)) };
 }
 
 /** Adds the SPA-owned CONFIG_ID metadata; only detached drafts may be passed. */

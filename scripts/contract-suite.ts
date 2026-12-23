@@ -469,7 +469,7 @@ async function groupTopology(service: DcscService): Promise<void> {
     sessionHandle: node.id,
     topology: choice.topology.shortName,
     networkName: choice.network.id,
-    connectorIds: [choice.connector.id],
+    ports: [choice.connector.id],
     autoConnect: false,
     ctx: service.newCtx(),
   });
