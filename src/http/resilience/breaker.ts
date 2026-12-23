@@ -18,11 +18,7 @@ interface Sample {
 }
 
 /**
- * One circuit breaker per host.
- *
- * The half-open probe is deliberately NOT the caller's real request: it is a
- * cheap known-good GET issued by the caller of `shouldProbe()`. Probing with a
- * user's expensive mutation would be both slow and risky.
+ * One circuit breaker per host. Half-open lets one waiting request at a time through as the probe.
  */
 export class CircuitBreaker {
   #state: BreakerState = 'closed';
@@ -31,6 +27,7 @@ export class CircuitBreaker {
   #openUntil = 0;
   #halfOpenSuccesses = 0;
   #probeInFlight = false;
+  #probeFailed = false;
 
   constructor(private readonly opts: BreakerOptions) {}
 
@@ -66,6 +63,11 @@ export class CircuitBreaker {
     return true;
   }
 
+  /** Whether DCSC still failed after a pause, so that waiting for the next one is no use. */
+  get stillFailing(): boolean {
+    return this.#probeFailed;
+  }
+
   msUntilClose(now = Date.now()): number {
     return Math.max(0, this.#openUntil - now);
   }
@@ -75,6 +77,7 @@ export class CircuitBreaker {
     this.#samples.push({ at: now, ok: true });
     if (this.#state === 'half-open') {
       this.#probeInFlight = false;
+      this.#probeFailed = false;
       this.#halfOpenSuccesses += 1;
       if (this.#halfOpenSuccesses >= this.opts.halfOpenSuccesses) {
         this.#state = 'closed';
@@ -92,6 +95,7 @@ export class CircuitBreaker {
 
     if (this.#state === 'half-open') {
       this.#probeInFlight = false;
+      this.#probeFailed = true;
       this.#trip(now, this.opts.openMs, 'probe failed');
       return;
     }
