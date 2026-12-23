@@ -16,7 +16,6 @@ import { configurationListPrice } from '../domain/pricing.js';
 import { diffConfigurations } from '../model/diff.js';
 import { resolveSection, searchFeatures } from '../model/index.js';
 import {
-  projectConfigurationErrors,
   projectFeatureDetail,
   projectOptions,
   projectResourceTrackers,
@@ -24,7 +23,7 @@ import {
   projectTab,
   type OptionsView,
   formatConstraints,
-  summarizeRuleErrors,
+  configurationRuleErrors,
 } from '../model/project.js';
 import { jsonBytes } from '../util/jsonBytes.js';
 import type { DcscService } from './service.js';
@@ -32,6 +31,7 @@ import { requireSession, writeHeader } from './sessionTools.js';
 import { guard } from './toolSupport.js';
 
 const MAX_REPORTED_RULE_ERRORS = 5;
+const DROPPED_PARTS = 'DCSC removed priced parts to satisfy its rules. Add back any the user needs in the next call.';
 const MAX_LOOKUPS = 8;
 
 /** One text, or several to look up in the same call. */
@@ -192,7 +192,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
             return project(count);
           }
           case 'errors': {
-            const errors = summarizeRuleErrors(projectConfigurationErrors(session.index));
+            const errors = configurationRuleErrors(session.raw, session.index);
             const project = (count: number) => ({
               ...header, total: errors.length, errors: errors.slice(args.offset, args.offset + count),
               ...(args.offset + count < errors.length ? { next: { tool: 'dcsc_configuration_get',
@@ -295,6 +295,8 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
           const autoChanges = Object.fromEntries(Object.entries({
             added: diff.added.filter(isAuto), removed: diff.removed.filter(isAuto), quantityChanged: diff.quantityChanged.filter(isAuto),
           }).flatMap(([kind, parts]) => parts.length > 0 ? [[kind, parts.map(({ auto: _auto, ...part }) => part)]] : []));
+          const droppedPricedPart = changes.some((change) => change.quantity > 0) && diff.removed.some((part) =>
+            isAuto(part) && beforeIndex.byCode.get(part.code)?.some((feature) => feature.selectedQty > 0 && feature.unitPrice > 0));
           diffResult = {
             applied: notApplied.length === 0 && touched,
             ...(notApplied.length > 0 ? {
@@ -303,6 +305,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
             } : {}),
             ...(diff.replaced.length > 0 ? { replaced: diff.replaced } : {}),
             ...(Object.keys(autoChanges).length > 0 ? { autoChanges } : {}),
+            ...(droppedPricedPart ? { autoChangesNote: DROPPED_PARTS } : {}),
             constraints: formatConstraints(diff.constraints),
           };
         }
@@ -311,7 +314,7 @@ export function registerConfigurationTools(server: McpServer, service: DcscServi
         const connectionsStale = current.serverState.connectionGraphInvalidation !== undefined;
         const priceAfter = extendedPrice(session);
         const totalPrice = configurationListPrice(session.raw);
-        const ruleErrors = summarizeRuleErrors(projectConfigurationErrors(session.index));
+        const ruleErrors = configurationRuleErrors(session.raw, session.index);
         const response = {
           revision: current.revision,
           ...(connectionsStale ? { connectionGraphStale: true } : {}),

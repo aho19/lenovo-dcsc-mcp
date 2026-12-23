@@ -12,11 +12,11 @@ type Handler = (args: Obj) => Promise<{ isError?: boolean; content: Array<{ text
 const services: DcscService[] = [];
 afterEach(async () => { await Promise.all(services.splice(0).map(service => service.close())); });
 
-function setup(sections: RawSection[]) {
+function setup(sections: RawSection[], extra: Obj = {}) {
   const service = new DcscService(ConfigSchema.parse({ files: { persistSessions: false }, logLevel: 'silent' }));
   services.push(service);
   const raw = { id: 'node', code: 'NODE', sliceCtoCode: 'NODE', type: 'server', quantity: 1, totalPrice: 100,
-    tabs: [{ title: 'Storage', subTabs: [{ title: 'Drives', sections }] }] } as RawConfiguration;
+    tabs: [{ title: 'Storage', subTabs: [{ title: 'Drives', sections }] }], ...extra } as RawConfiguration;
   const session = service.sessions.create({ locale: service.locale,
     solution: { solutionMode: 'General Purpose', masterSlices: ['GP'] }, mode: 'cto', raw,
     configurationId: raw.id!, reduced: reduceConfiguration(raw, raw.id!), primed: true });
@@ -78,6 +78,42 @@ describe('dcsc_configure rule errors', () => {
     expect(await call('dcsc_configure', { salesQuantity: 2 })).toMatchObject({ ruleErrorCount: 1,
       ruleErrors: [{ section: 'NONRAID', message: 'If 1x Card is selected, Fan[C3RQ] is not valid.' }],
       next: { arguments: { view: 'errors' } } });
+  });
+
+  it('counts errors in the sections DCSC hides, which manufacturing validation enforces', async () => {
+    const hidden = { message: 'If 1x ##All PCIe Cards(REMOVETAG:GR_X8)## is selected, a Front PCI Riser is required: <br/>',
+      hoverMap: { 'All PCIe Cards(REMOVETAG:GR_X8)': [{ featureCode: 'BE4U' }] } };
+    const { call } = setup([drives('NONRAID')], { unSelectableCharacters: [
+      { name: 'SUPERCAP', description: 'Supercap', errors: [hidden, { ...hidden, message: hidden.message.replace('GR_X8', 'GR_X8_2') }] }] });
+    expect(await call('dcsc_configure', { salesQuantity: 2 })).toMatchObject({ ruleErrorCount: 1, ruleErrors: [{
+      section: 'Supercap (hidden section)', message: 'If 1x All PCIe Cards is selected, a Front PCI Riser is required:',
+      parts: { 'All PCIe Cards': ['BE4U'] } }] });
+  });
+
+  it('names the options of a rule that names none, or the selected one it refuses', async () => {
+    const errors = [{ message: 'Controller requires selection of an array.', featureCode: ['NV76', 'GONE'] }];
+    const open = setup([drives('NONRAID', { errors })]);
+    expect(await open.call('dcsc_configure', { salesQuantity: 2 })).toMatchObject({ ruleErrors: [{ parts: { NONRAID: ['NV76'] } }] });
+    const chosen = setup([drives('NONRAID', { errors, results: [{ code: 'NV76', quantity: 1 }] })]);
+    const { ruleErrors } = await chosen.call('dcsc_configure', { salesQuantity: 2 });
+    expect(ruleErrors).toEqual([expect.objectContaining({ hint: expect.stringMatching(/^This rule involves NV76, which is selected/) })]);
+  });
+
+  it('adds no hint when the message already names its part', async () => {
+    const { call } = setup([drives('NONRAID', { results: [{ code: 'NV76', quantity: 1 }], errors: [
+      { message: 'If ##Drive[NV76]## is selected, a controller is required.', featureCode: ['NV76'], hoverMap: { 'Drive[NV76]': [{ featureCode: 'NV76' }] } }] })]);
+    const { ruleErrors } = await call('dcsc_configure', { salesQuantity: 2 });
+    expect(ruleErrors).toEqual([{ section: 'NONRAID', message: 'If Drive[NV76] is selected, a controller is required.' }]);
+  });
+
+  it.each([
+    ['115V', 'does not have enough available power', true], ['230V', 'does not have enough available power', false],
+    ['115V', 'The CPU is missed or not supplied.', false],
+  ])('at %s, "%s" suggests a voltage: %s', async (displayValue, message, isHinted) => {
+    const { call } = setup([drives('NONRAID', { errors: [{ message, errorType: 'POWER_VALIDATION' }] })], {
+      voltage: { displayValue, type: 'AC' }, optionalVoltages: [{ displayValue: '115V', type: 'AC' }, { displayValue: '230V', type: 'AC' }] });
+    const { ruleErrors } = await call('dcsc_configure', { salesQuantity: 2 });
+    expect(JSON.stringify(ruleErrors).includes('set 230V@AC with dcsc_power_set')).toBe(isHinted);
   });
 
   it('never fails an applied change because the errors are too long to report', async () => {
