@@ -386,3 +386,40 @@ describe('withdrawn-since setting', () => {
     expect(service.newCtx().withdrawnSince).toBeUndefined();
   });
 });
+
+describe('servers that offer an adapter', () => {
+  const GPU = 'NVIDIA H200 PCIe GPU';
+
+  function serverSetup(gpuServers: number[], failing: number[] = []) {
+    const { service, handlers } = setup();
+    const entries = catalogEntries(80);
+    vi.spyOn(service, 'catalog').mockResolvedValue(catalog([...entries, { ...entries[0]!, code: 'SWITCH', hardwareType: 'switch' }]));
+    const send = vi.spyOn(service.http, 'send').mockImplementation(async (request) => {
+      const index = Number(/PRODUCT-(\d+)/.exec(request.path)![1]);
+      if (failing.includes(index)) throw new Error('upstream failed');
+      const adapters = [{ code: 'NIC1', description: 'Ethernet adapter' }, ...(gpuServers.includes(index) ? [{ code: 'C3V3', description: GPU }] : [])];
+      return { raw: { subTabs: [{ sections: [{ name: 'GPU_ADAPTER', features: adapters }] }] } } as never;
+    });
+    return { search: handler(handlers, 'dcsc_search'), send };
+  }
+
+  it('covers every server once within the request budget and reads each adapter list once', async () => {
+    const { search, send } = serverSetup([3, 40, 79]);
+    const { values, replies } = await enumerate(search, { kind: 'servers', query: 'h200 gpu' }, 'servers');
+    expect(values.map(row => row['code'])).toEqual(['PRODUCT-003', 'PRODUCT-040', 'PRODUCT-079']);
+    expect(values[0]!['parts']).toEqual([{ code: 'C3V3', desc: GPU }]);
+    expect(replies.map(reply => parse(reply)['checked'])).toEqual([{ from: 0, to: 35 }, { from: 35, to: 70 }, { from: 70, to: 80 }]);
+    expect(send).toHaveBeenCalledTimes(80);
+
+    const everyServer = await enumerate(search, { kind: 'servers', query: 'ethernet' }, 'servers');
+    expect(everyServer.values).toHaveLength(80);
+    expect(send).toHaveBeenCalledTimes(80);
+  });
+
+  it('names the servers it could not read and fails when it could read none', async () => {
+    const { search } = serverSetup([3], [5]);
+    expect(parse(await search({ kind: 'servers', query: 'H200' }))['couldNotRead']).toEqual(['PRODUCT-005']);
+    const allFailing = serverSetup([], Array.from({ length: 80 }, (_, index) => index));
+    expect((await allFailing.search({ kind: 'servers', query: 'H200' })).isError).toBe(true);
+  });
+});

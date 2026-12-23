@@ -106,7 +106,7 @@ For development, `npm run check` runs typecheck, lint, unit tests, offline contr
 | **Discover** | |
 | `dcsc_settings_get` | Country, language, currency and the available solution modes. |
 | `dcsc_settings_set` | Set the default country and language, and the withdrawn-since date that also lists withdrawn products. |
-| `dcsc_search` | Find products, parts, preconfigured codes, SIDs, specialty catalog entries, service products and the software offered for a product ID (`kind`: products, tree, parts, preconfigured, sids, specialty, serviceProducts, software). |
+| `dcsc_search` | Find products, parts, the servers that offer a GPU or adapter, preconfigured codes, SIDs, specialty catalog entries, service products and the software offered for a product ID (`kind`: products, tree, parts, servers, preconfigured, sids, specialty, serviceProducts, software). |
 | `dcsc_category` | Category pages, sub-category filters, services categories and the discovery routes of a category or product. |
 | `dcsc_reference_solutions` | Browse the Deployment-Ready and TruScale reference solution catalog. |
 | **Launch & import** | |
