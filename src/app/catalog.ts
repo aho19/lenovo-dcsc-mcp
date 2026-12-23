@@ -109,7 +109,7 @@ export type SearchArgs =
   | ({ kind: 'parts'; query: string; types?: Array<'SOFTWARE' | 'SERVICE' | 'HARDWARE'> | undefined;
       mode?: 'CTO' | 'LFO' | undefined; includeSupplyStatus?: boolean | undefined; supplyStatusType?: string | undefined;
       solutionMode?: string | undefined } & Paging & Fingerprinted)
-  | ({ kind: 'preconfigured' } & Paging & Fingerprinted)
+  | ({ kind: 'preconfigured'; query?: string | undefined } & Paging & Fingerprinted)
   | ({ kind: 'sids'; categoryId: string; query?: string | undefined; tceFlag?: boolean | undefined } & Omit<Paging, 'path'>)
   | ({ kind: 'serviceProducts'; query: string; solutionMode?: string | undefined } & Paging & Fingerprinted)
   | ({ kind: 'software'; productCode: string; mode?: 'CTO' | 'LFO' | undefined; solutionMode?: string | undefined }
@@ -171,6 +171,9 @@ async function searchSoftware(rt: Runtime, args: SearchVariant<'software'>) {
   });
 }
 
+const NO_PRODUCT_HINT = 'No product name or code matches in this solution mode. For a component such as a GPU or drive, use kind parts, or view options on a launched product.';
+const PARTIAL_PRODUCT_HINT = 'No product matches every search term. These match only some of them.';
+
 async function searchProducts(rt: Runtime, args: SearchVariant<'products'>) {
   const query = requireArg(args.query, 'query', 'products');
   const ctx = rt.newCtx();
@@ -199,7 +202,8 @@ async function searchProducts(rt: Runtime, args: SearchVariant<'products'>) {
       availableIn: availability.get(h.code.toUpperCase()) ?? [],
     })),
     base: { solutionMode: solution.solutionMode, currency: ctx.locale.currency, country: ctx.locale.country,
-      total: page.total },
+      total: page.total,
+      ...(page.total === 0 ? { hint: NO_PRODUCT_HINT } : page.matchedAllTerms ? {} : { hint: PARTIAL_PRODUCT_HINT }) },
   });
 }
 
@@ -252,13 +256,15 @@ async function searchParts(rt: Runtime, args: SearchVariant<'parts'>) {
 
 async function preconfiguredCodes(rt: Runtime, args: SearchVariant<'preconfigured'>) {
   const result = await fetchLfoCodes(rt.http, await rt.ctxWithSolution());
+  const fragment = args.query?.trim().toUpperCase() ?? '';
+  const codes = result.lfoCodes.filter((code) => code.toUpperCase().includes(fragment));
   return projectCatalogPage({
     tool: 'dcsc_search', collection: 'codes', context: rt.locale,
-    arguments: { kind: 'preconfigured' },
+    arguments: { kind: 'preconfigured', query: args.query },
     offset: args.offset ?? 0, limit: args.limit ?? 50, path: args.path,
     expectedCatalogFingerprint: args.expectedCatalogFingerprint,
-    items: result.lfoCodes.map((code) => ({ code })),
-    base: { total: result.lfoCodes.length },
+    items: codes.map((code) => ({ code })),
+    base: { total: codes.length },
   });
 }
 

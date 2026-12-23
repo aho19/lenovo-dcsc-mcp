@@ -129,14 +129,23 @@ export function searchCatalog(catalog: Catalog, opts: SearchOptions): CatalogEnt
   return searchCatalogPage(catalog, opts).items;
 }
 
+/** "SR650V4" as people type it; the catalog writes "SR650 V4". */
+const GLUED_GENERATION = /\b([a-z]{2,}\d{3,}[a-z]?)(v\d+)\b/g;
+const MODEL_TERM = /^[a-z]{2,}\d{3,}/;
+
 /** Ranked search with a true filtered total and an offset cursor. */
 export function searchCatalogPage(
   catalog: Catalog,
   opts: SearchOptions,
-): CatalogPage<CatalogEntry> {
+): CatalogPage<CatalogEntry> & { matchedAllTerms: boolean } {
   const { offset, limit } = pagination(opts.offset, opts.limit, 20);
-  const needle = opts.query.trim().toLowerCase();
+  const needle = opts.query.trim().toLowerCase().replace(GLUED_GENERATION, '$1 $2');
   const tokens = needle.split(/\s+/).filter(Boolean);
+  const models = tokens.filter((token) => MODEL_TERM.test(token));
+  const isExactModel = (entry: CatalogEntry) => {
+    const words = entry.haystack.split(/[^a-z0-9]+/);
+    return models.every((model) => words.includes(model));
+  };
 
   let scored: Array<{ entry: CatalogEntry; score: number; complete: boolean }> = [];
 
@@ -145,6 +154,7 @@ export function searchCatalogPage(
     if (opts.type && entry.type !== opts.type) continue;
     if (opts.hardwareType && entry.hardwareType !== opts.hardwareType) continue;
 
+    if (!models.every((model) => entry.haystack.includes(model))) continue;
     let score = 0;
     let complete = entry.code.toLowerCase().includes(needle);
     if (entry.code.toLowerCase() === needle) score += 1000;
@@ -157,7 +167,7 @@ export function searchCatalogPage(
       }
       if (matched === 0 && score === 0) continue;
       score += (matched / tokens.length) * 100;
-      complete ||= matched === tokens.length;
+      complete ||= matched === tokens.length && isExactModel(entry);
       // Prefer a contiguous phrase match over scattered tokens.
       if (entry.haystack.includes(needle)) score += 50;
     }
@@ -165,11 +175,13 @@ export function searchCatalogPage(
     if (score > 0) scored.push({ entry, score, complete });
   }
   // Partial matches only help when nothing matches the whole query.
-  if (scored.some((match) => match.complete)) scored = scored.filter((match) => match.complete);
+  const matchedAllTerms = scored.some((match) => match.complete);
+  if (matchedAllTerms) scored = scored.filter((match) => match.complete);
 
   scored.sort((a, b) => b.score - a.score || a.entry.code.localeCompare(b.entry.code));
   return {
     items: scored.slice(offset, offset + limit).map((s) => s.entry),
+    matchedAllTerms,
     total: scored.length,
     offset,
     limit,

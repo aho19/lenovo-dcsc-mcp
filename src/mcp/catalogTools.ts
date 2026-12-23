@@ -65,7 +65,7 @@ export function registerCatalogTools(server: McpServer, service: DcscService): v
         'Searches the catalog by kind: products (name, model or code), tree (browse categories), parts (part number or keyword; Lenovo reports no total, so fetched may be incomplete), preconfigured (CTO/LFO codes), sids (reference SIDs of a categoryId), serviceProducts (products that take service packs), software (software for a productCode), specialty.',
       inputSchema: {
         kind: z.enum(SEARCH_KINDS),
-        query: z.string().optional().describe('Required for products and parts.'),
+        query: z.string().optional().describe('Required for products and parts. preconfigured: part of a code.'),
         type: z.enum(['CTO', 'LFO']).optional().describe('products: configure-to-order or preconfigured only.'),
         solutionMode: z.string().optional(),
         categoryPath: z.array(z.string()).optional().describe('tree: breadcrumb, e.g. ["Servers", "Rack Server"]; omit for the top level.'),
