@@ -9,8 +9,7 @@
   "ignorePatterns": [
     "dist/**",
     "fixtures/**",
-    "artifacts/**",
-    "scripts/recon/**"
+    "artifacts/**"
   ],
   "rules": {
     // stdout is the MCP JSON-RPC transport; a stray console.log corrupts it. Logging goes to stderr via pino.

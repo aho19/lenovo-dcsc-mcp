@@ -38,9 +38,6 @@ export interface FabricOptions {
   storageSwitches: StorageSwitch[];
   storageControllers: StorageController[];
 }
-export interface FabricPage<T> {
-  items: T[]; total: number; offset: number; limit: number; nextOffset?: number | undefined;
-}
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : [];

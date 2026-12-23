@@ -91,12 +91,6 @@ The smoke check starts the real MCP server, lists its tools and checks health wi
 
 Follow the [client setup guide](docs/client-setup.md) for **Claude Code, Claude Desktop, Codex**, and other stdio MCP clients. It includes copyable configurations and absolute-path guidance. The package is not published to the npm registry.
 
-Optional live check after installation:
-
-```bash
-npx tsx scripts/mcp-smoke.ts
-```
-
 For development, `npm run check` runs typecheck, lint, unit tests, offline contracts, build and the isolated stdio smoke check. [Contributing](CONTRIBUTING.md) explains live/headless verification and package checks.
 
 ## Tools (40 Registered Tools)
@@ -466,9 +460,6 @@ cord on a rack.
 Live checks (these hit DCSC; keep them occasional, not per-commit):
 
 ```bash
-npx tsx scripts/smoke.ts         # client foundation, ~4 requests
-npx tsx scripts/export-smoke.ts  # launch -> exact CPU derive -> nonempty XML/XLSX export
-npx tsx scripts/mcp-smoke.ts     # bounded stdio responses, mutation and nonempty export
 npx tsx scripts/conformance.ts   # dynamic tool inventory, continuations and response budgets
 npx tsx scripts/verify-fixes.ts  # export regression checks across configuration shapes
 npm run parity -- <case|tag|all>  # browser-vs-MCP harness in isolated Chromium; cases live in scripts/parity/cases
@@ -496,8 +487,8 @@ registry dynamically (40 tools currently) and asserts that every registered
 tool is exercised — the coverage gate fails if a tool is added without a check —
 and it covers what the happy path misses: the LFO endpoint family, batched
 changes, pagination, filters, stale-revision rejection, and the error surface
-(including that no internals leak). It caught three real bugs the smoke test
-could not: LFO priming routed to the CTO endpoint, LFO export routed to the CTO
+(including that no internals leak). It caught three real bugs a happy-path
+check could not: LFO priming routed to the CTO endpoint, LFO export routed to the CTO
 endpoint, and `toToolError` collapsing our own guidance messages into a generic
 string.
 

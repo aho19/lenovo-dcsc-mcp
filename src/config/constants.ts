@@ -91,8 +91,6 @@ export const REQUIRED_QUERY_PARAMS = [
   '_request',
 ] as const;
 
-export type RequiredQueryParam = (typeof REQUIRED_QUERY_PARAMS)[number];
-
 /** The SPA appends this to every request; some endpoints behave differently without it. */
 export const REQUEST_SOURCE = 'web';
 

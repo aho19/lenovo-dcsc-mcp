@@ -12,7 +12,6 @@ import {
   nonemptyCode,
   serializeSection,
   serializeSections,
-  type WireResult,
   type WireSection,
 } from './dcscWire.js';
 import type { WorkspaceSession } from '../model/session.js';
@@ -54,7 +53,6 @@ export function newConfigurationId(country: string): string {
   return `${country}__${randomUUID()}0`;
 }
 
-export type ReducedResult = WireResult;
 export type ReducedSection = WireSection;
 
 const HARDWARE_LABEL: Readonly<Record<string, string>> = {

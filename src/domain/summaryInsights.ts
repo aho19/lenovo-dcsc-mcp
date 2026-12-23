@@ -38,11 +38,6 @@ export const FlagSummaryWireSchema = z.object({
   data: z.array(SelectableEoFlagItemSchema).optional(),
 }).passthrough();
 
-export interface SummaryInsightsInput {
-  type?: 'serviceSaving' | 'flagSummary' | string;
-  workspaceSnapshot: Record<string, unknown>;
-}
-
 export interface ServiceSavingsResult {
   serviceSaving: Array<{
     price: number;
