@@ -34,7 +34,7 @@ import {
   projectConnectionGraph,
   invalidateConnectionGraph,
   assertCurrentConnectionGraph,
-  type AutoConnectResult,
+  type CompletedAutoConnect,
   type AutoConnectSettingsPatch,
 } from '../domain/cabling.js';
 import { buildFloorState } from '../domain/floorWire.js';
@@ -60,8 +60,8 @@ import { errorMessage } from '../util/coerce.js';
  * server's connections. Manual port maps are not invented here.
  */
 export async function runAutoConnect(rt: Runtime, sessionHandle: string, ctx: RequestCtx, expectedRevision?: number,
-  settings?: AutoConnectSettingsPatch): Promise<AutoConnectResult> {
-  return rt.sessions.transact(workspaceId(rt, sessionHandle), { expectedRevision, remoteApplied: true }, (workspace) => {
+  settings?: AutoConnectSettingsPatch): Promise<CompletedAutoConnect> {
+  return rt.sessions.transact(workspaceId(rt, sessionHandle), { expectedRevision, remoteApplied: true }, async (workspace) => {
     if (settings !== undefined) {
       const merged = mergeAutoConnectSettings(workspaceNetworkState(workspace).autoConnectSettings, settings);
       workspace.serverState.autoConnectSettings = merged;
@@ -487,7 +487,6 @@ export async function applyTopology(rt: Runtime, opts: {
   sessionHandle: string;
   topology: string;
   networkName?: string | undefined;
-  connectorIds?: string[] | undefined;
   ports?: string[] | undefined;
   expectedRevision?: number | undefined;
   autoConnect?: boolean | undefined;
@@ -496,7 +495,7 @@ export async function applyTopology(rt: Runtime, opts: {
   session: string;
   topology: string;
   selectedTopologies: Record<string, unknown>;
-  autoConnect?: AutoConnectResult | undefined;
+  autoConnect?: CompletedAutoConnect | undefined;
 }> {
   const session = rt.sessions.get(opts.sessionHandle);
   if (!session) throw new Error(`Session ${opts.sessionHandle} not found`);
@@ -524,13 +523,13 @@ export async function applyTopology(rt: Runtime, opts: {
     const selected = buildSelectedTopologies(draft.raw, { ...fabric,
       networkTypes: workspaceNetworkTypes(fabric, workspace.serverState) }, {
       topology: match.shortName, networkName: opts.networkName,
-      connectorIds: opts.connectorIds, ports: opts.ports,
+      ports: opts.ports,
     }, readStorageConnectionNetworks(workspace.serverState).map(network => network.name));
     if (JSON.stringify(draft.raw.selectedTopologies ?? {}) !== JSON.stringify(selected)) {
       invalidateConnectionGraph(workspace.serverState, 'Network connector selections changed. Regenerate connections.');
     }
     draft.raw.selectedTopologies = selected;
-    let connected: AutoConnectResult | undefined;
+    let connected: CompletedAutoConnect | undefined;
     if (opts.autoConnect !== false && (workspace.rackArea.length > 0 || workspace.nonRackArea.length > 0)) {
       transaction.remoteApplied = true;
       connected = await autoConnectDraft(rt, workspace, opts.ctx);

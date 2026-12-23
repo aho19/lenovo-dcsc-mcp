@@ -48,10 +48,13 @@ describe('storage definition creation', () => {
       const body = request.body?.kind === 'json' ? request.body.value as Record<string, unknown> : {};
       return { raw: { rackArea: body.rackArea, nonRackArea: body.nonRackArea, connections: [], errors: [] } } as never;
     });
+    await service.sessions.transact(workspace.id, {}, draft => {
+      draft.serverState.connections = [{ sourceId: 'node', destinationId: 'san', cablePart: 'CABLE', type: 'MANUAL' }];
+    });
     const result = await service.reconfigureStorageNetwork(workspace.id, { name: input.name,
       changes: { layout: 'Minimal Cabling' }, expectedRevision: workspace.revision,
       autoConnect: true, ctx: service.newCtx() });
-    expect(result).toMatchObject({ connectionCount: 0, connectionGraphStale: false, autoConnectRequired: false });
+    expect(result).toMatchObject({ connectionCount: 0, removedManualCables: { count: 1 }, connectionGraphStale: false, autoConnectRequired: false });
     expect(send.mock.calls.map(([request]) => request.path)).toEqual(['/switch_calculation', '/ctos/racks/customize']);
   });
 

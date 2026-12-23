@@ -1,21 +1,37 @@
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ConfigSchema } from '../src/config/schema.js';
+import { z } from 'zod';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ConfigSchema, type SolutionContext } from '../src/config/schema.js';
+import * as cabling from '../src/app/cabling.js';
+import { setNetwork } from '../src/app/network.js';
 import { buildExportData, reduceConfiguration } from '../src/domain/reduce.js';
 import { mergeImportedState } from '../src/domain/importLayout.js';
 import { DcscService } from '../src/mcp/service.js';
+import { registerTools } from '../src/mcp/tools.js';
 
 const capture = JSON.parse(readFileSync(new URL('./fixtures/parity/browser-auto-switch-cabling.json', import.meta.url), 'utf8'));
 const services: DcscService[] = [];
 afterEach(async () => { await Promise.all(services.splice(0).map(service => service.close())); });
 
-function setup() {
+const HPC = { solutionMode: 'HPC and AI - Systems', masterSlices: ['HPC'] };
+const GENERAL_PURPOSE = { solutionMode: 'General Purpose', masterSlices: ['GP'] };
+
+/** Loads the modes the way any launch does. */
+async function loadModes(service: DcscService): Promise<void> {
+  const send = vi.spyOn(service.http, 'send').mockResolvedValue({ raw: [
+    { mode: 'General Purpose', systemFunctionList: { AutoConnection: false } },
+    { mode: 'HPC and AI - Systems', systemFunctionList: { AutoConnection: true } }] } as never);
+  await service.solutionModes(service.newCtx());
+  send.mockReset();
+}
+
+function setup(solution: SolutionContext = HPC) {
   const service = new DcscService(ConfigSchema.parse({ files: { persistSessions: false }, logLevel: 'silent' }));
   services.push(service);
   const raw = { id: 'server-1', code: '7D73CTOHWW', type: 'server', quantity: 1, tabs: [] };
-  const solution = { solutionMode: 'HPC and AI - Systems', masterSlices: ['HPC'] };
-  const session = service.sessions.create({ locale: service.locale, solution, mode: 'cto', raw,
+  const session = service.sessions.create({ locale: service.locale, solution: { ...solution }, mode: 'cto', raw,
     configurationId: raw.id, reduced: reduceConfiguration(raw, raw.id), primed: true });
   const workspace = service.sessions.getWorkspace(session.id)!;
   workspace.nonRackArea = [{ id: raw.id, code: raw.code, type: 'server' }];
@@ -126,4 +142,50 @@ it('exports current network definitions without requiring a mirrored import enve
   delete workspace.serverState.clusterPreference;
   delete workspace.serverState.storageConnectionNetworks;
   expect(exportData().networkingInformation).toMatchObject({ clusterPreference: cluster, storageNetworks: storage });
+});
+
+it('refuses Auto-Connect and network preferences before any request in a mode without network design, and names the way out', async () => {
+  const { service, workspace } = setup(GENERAL_PURPOSE);
+  await loadModes(service);
+  const wayOut = /General Purpose mode has no Auto-Connect.*networkDesign.*dcsc_cabling_set/s;
+  await expect(service.runAutoConnect(workspace.id, service.newCtx(), workspace.revision)).rejects.toThrow(wayOut);
+  await expect(setNetwork(service, workspace.id, { kind: 'preferences', selections: [{ networkTypeId: 'network-type:Management' }] }, undefined))
+    .rejects.toThrow(wayOut);
+  expect(service.http.send).not.toHaveBeenCalled();
+});
+
+it('selects a topology without Auto-Connect in a mode without network design, unless asked', async () => {
+  for (const [solution, isConnected] of [[GENERAL_PURPOSE, false], [HPC, true]] as const) {
+    const { service, workspace } = setup(solution);
+    await loadModes(service);
+    const applyTopology = vi.spyOn(cabling, 'applyTopology').mockResolvedValue({ topology: 'IB_XDR', selectedTopologies: {} } as never);
+    let set!: (args: object) => Promise<{ isError?: boolean; content: Array<{ text: string }> }>;
+    registerTools({ registerTool(name: string, definition: { inputSchema: z.ZodRawShape }, callback: typeof set) {
+      if (name === 'dcsc_network_set') set = args => callback(z.object(definition.inputSchema).parse(args));
+      return { remove() {}, update() {} };
+    } } as unknown as McpServer, service);
+    await set({ session: workspace.id, change: { kind: 'topology', topology: 'IB_XDR' } });
+    expect(applyTopology.mock.lastCall![1]).toMatchObject({ autoConnect: isConnected });
+    applyTopology.mockRestore();
+  }
+});
+
+it('leaves current hand-made cables alone in a mode without network design', async () => {
+  const { service, workspace } = setup(GENERAL_PURPOSE);
+  await loadModes(service);
+  workspace.serverState = { connections: [{ ...capture.connection, type: 'MANUAL' }] };
+  await expect(service.runAutoConnect(workspace.id, service.newCtx(), workspace.revision)).rejects.toThrow('has no Auto-Connect');
+  expect(service.http.send).not.toHaveBeenCalled();
+});
+
+it('counts the hand-made cables Auto-Connect drops, and still clears a stale graph in a mode without network design', async () => {
+  for (const solution of [HPC, GENERAL_PURPOSE]) {
+    const { service, workspace, exportData } = setup(solution);
+    await loadModes(service);
+    workspace.serverState = { connections: [{ ...capture.connection, type: 'MANUAL' }], connectionGraphInvalidation: { reason: 'changed' } };
+    vi.spyOn(service.http, 'send').mockResolvedValue({ raw: { configurations: [], connections: [], errors: [] } } as never);
+    const result = await service.runAutoConnect(workspace.id, service.newCtx(), workspace.revision);
+    expect(result.removedManualCables).toBe(1);
+    expect(exportData().autoConnectResults).toEqual([]);
+  }
 });

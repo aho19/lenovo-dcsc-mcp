@@ -122,7 +122,7 @@ export default {
         if (Number(first['total'] ?? 0) === 0) continue;
         const enumerated = await enumerateIds(mcp, 'dcsc_network_get', { solutionMode: SOLUTION_MODE, collection, offset: 0, limit: PAGE }, 'items', 'id');
         compare(`${collection}-unique`, enumerated.ids.length, new Set(enumerated.ids).size);
-        const byId = await mcp.call('dcsc_network_get', { solutionMode: SOLUTION_MODE, collection, optionId: enumerated.ids[0], offset: 0, limit: 20 });
+        const byId = await mcp.call('dcsc_network_get', { solutionMode: SOLUTION_MODE, collection, query: enumerated.ids[0], offset: 0, limit: 20 });
         const item = object(array(byId['items'])[0]);
         compare(`${collection}-option-id-executable`, enumerated.ids[0],
           typeof item['id'] === 'string' ? item['id'] : await detailField(mcp, continuation(item['detail']), 'id'));

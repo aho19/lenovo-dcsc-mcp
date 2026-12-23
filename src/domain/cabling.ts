@@ -126,6 +126,15 @@ export interface AutoConnectResult {
   messages: Array<{ rackId: string; messages: string[] }>;
 }
 
+/** Auto-Connect rebuilds every cable, so it drops the hand-made ones. */
+export type CompletedAutoConnect = AutoConnectResult & { removedManualCables: number };
+
+export const summariseAutoConnect = ({ connections, removedManualCables: count }: { connections: readonly unknown[]; removedManualCables: number }) => ({ connectionCount: connections.length,
+  ...(count === 0 ? {} : { removedManualCables: { count,
+    note: 'Auto-Connect rebuilds every cable. Create these again with dcsc_cabling_set after the last hardware change.' } }) });
+
+export type AutoConnectSummary = ReturnType<typeof summariseAutoConnect>;
+
 /** One projection for graphs returned by either auto-connect or rack customization. */
 export function projectConnectionGraph(rawConnections: readonly unknown[]): {
   connections: ConnectionSummary[]; cables: CableLink[];

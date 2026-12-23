@@ -322,9 +322,10 @@ describe('bounded discovery tool projections', () => {
     expect(resolvedIds).toEqual(expectedIds);
     expect(new Set(resolvedIds).size).toBe(expectedIds.length);
 
-    const byId = await browse({ ...initial, optionId: resolvedIds[1], offset: 0, limit: 20 });
+    const byId = await browse({ ...initial, query: resolvedIds[1], offset: 0, limit: 20 });
     expect(byId.isError).not.toBe(true);
     expect(parse(byId)['items']).toMatchObject([{ id: resolvedIds[1] }]);
+    expect(parse(await browse({ ...initial, query: 'topo-1' }))['total']).toBe(fabric.topologies.filter(item => /topo-1/i.test(item.id)).length);
     const next = result.first['next'] as { arguments: Record<string, unknown> };
     fabric = { ...fabric, topologies: fabric.topologies.map((item, index) =>
       index === 2 ? { ...item, description: `${item.description} changed` } : item) };

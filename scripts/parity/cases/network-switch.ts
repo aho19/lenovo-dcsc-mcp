@@ -43,7 +43,7 @@ export default {
       const managementPort = connectors.find(item => text(item['portNumber']) === '1' && /RJ45 mgmt/i.test(`${text(item['port'])} ${text(item['description'])}`));
       assert(managementPort, 'The SR630 V3 has no captured-compatible RJ45 management connector.');
       await mcp.call('dcsc_network_set', { session: server, change: { kind: 'topology', topology: MANAGEMENT_TOPOLOGY,
-        networkName: 'Management', connectorIds: [managementPort['id']], autoConnect: false } });
+        networkName: 'Management', ports: [managementPort['id']], autoConnect: false } });
       const rack = await mcp.call('dcsc_rack_add', { session: workspace, rackCode: RACK_CODE });
       const rackId = text(rows(rack['racks'])[0]?.['rackId']);
       assert(rackId, 'DCSC returned no rack after rack_add.');

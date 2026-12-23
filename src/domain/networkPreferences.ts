@@ -10,7 +10,7 @@ import { type Obj, objectOrUndefined, stringOrEmpty } from '../util/coerce.js';
 
 
 export interface ConnectorChoice {
-  /** Stable key accepted by `connectorIds`. */
+  /** Stable key accepted by `ports`. */
   id: string;
   port: string;
   portNumber: string;
@@ -23,9 +23,7 @@ export interface TopologySelectionInput {
   topology: string;
   /** A network-type stable ID or name. Required when several networks are eligible. */
   networkName?: string | undefined;
-  /** Stable IDs returned by `listTopologyConnectors`. */
-  connectorIds?: readonly string[] | undefined;
-  /** Port number, port name, or `port:portNumber`. Each value must identify one connector. */
+  /** Connector ID, port number, port name, or `port:portNumber`. Each value must identify one connector. */
   ports?: readonly string[] | undefined;
 }
 
@@ -159,34 +157,21 @@ function resolveConnectors(
   choices: ConnectorChoice[],
   input: TopologySelectionInput,
 ): ConnectorChoice[] {
-  const ids = input.connectorIds ?? [];
-  const ports = input.ports ?? [];
-  if (ids.length === 0 && ports.length === 0) {
-    if (input.connectorIds !== undefined || input.ports !== undefined) return [];
+  if (input.ports === undefined) {
     if (choices.length === 1) return choices;
     if (choices.length === 0) throw new Error(`No connectors support topology "${input.topology}".`);
     throw new Error(`Topology "${input.topology}" has multiple compatible connectors. ` +
-      `Specify connectorIds or ports. Candidates: ${choices.map(describeConnector).join(', ')}.`);
+      `Specify ports. Candidates: ${choices.map(describeConnector).join(', ')}.`);
   }
-
-  const selected: ConnectorChoice[] = [];
-  const select = (selector: string, matches: ConnectorChoice[], kind: string) => {
-    if (matches.length === 1) {
-      selected.push(matches[0]!);
-      return;
+  return unique(input.ports.map((port) => {
+    const matches = choices.filter((choice) => [choice.id, choice.portNumber, choice.port, `${choice.port}:${choice.portNumber}`,
+      `${choice.description}:${choice.portNumber}`].includes(port));
+    if (matches.length === 1) return matches[0]!;
+    if (matches.length === 0) {
+      throw new Error(`Unknown connector port "${port}". Candidates: ${choices.map(describeConnector).join(', ') || 'none'}.`);
     }
-    const available = choices.map(describeConnector).join(', ') || 'none';
-    if (matches.length === 0) throw new Error(`Unknown connector ${kind} "${selector}". Candidates: ${available}.`);
-    throw new Error(`Connector ${kind} "${selector}" is ambiguous. Use a stable connector ID. Matches: ` +
-      `${matches.map(describeConnector).join(', ')}.`);
-  };
-  for (const id of ids) select(id, choices.filter((choice) => choice.id === id), 'ID');
-  for (const port of ports) {
-    select(port, choices.filter((choice) => port === choice.portNumber || port === choice.port ||
-      port === `${choice.port}:${choice.portNumber}` ||
-      port === `${choice.description}:${choice.portNumber}`), 'port');
-  }
-  return unique(selected);
+    throw new Error(`Connector port "${port}" is ambiguous. Use a stable connector ID. Matches: ${matches.map(describeConnector).join(', ')}.`);
+  }));
 }
 
 /**

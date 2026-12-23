@@ -1,4 +1,5 @@
 import { browseCatalog, searchCatalogPage } from '../domain/catalog.js';
+import { lacksNetworkDesign } from '../domain/context.js';
 import { querySids } from '../domain/configId.js';
 import { queryDiscoveryHelper, type DiscoveryAction } from '../domain/discoveryHelpers.js';
 import { fetchUpstreamFeatureDetails, summarizeFeatureSpec, type FeatureSpecSummary } from '../domain/featureDetails.js';
@@ -74,7 +75,7 @@ export async function settingsGet(rt: Runtime, args: { localeQuery?: string | un
     };
   }
   return { locale: rt.locale, withdrawnSince: rt.withdrawnSince ?? null,
-    solutionModes: modes.map(({ mode, description }) => ({ mode, description })), ...(locales ? { locales } : {}) };
+    solutionModes: modes.map(info => ({ mode: info.mode, description: info.description, networkDesign: !lacksNetworkDesign(info) })), ...(locales ? { locales } : {}) };
 }
 
 const WITHDRAWN_SINCE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;

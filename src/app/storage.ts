@@ -45,6 +45,8 @@ import {
   readConnectionGraph,
   projectConnectionGraph,
   invalidateConnectionGraph,
+  summariseAutoConnect,
+  type AutoConnectSummary,
 } from '../domain/cabling.js';
 import { physicalIds, removeWorkspaceReferences } from '../domain/workspaceReferences.js';
 import { buildFloorState } from '../domain/floorWire.js';
@@ -74,7 +76,7 @@ import { layoutToggleOverrides } from '../domain/floor.js';
 import { ctoLaunchPath, launchQuery } from '../domain/endpoints.js';
 import type { Runtime } from './runtime.js';
 import { configureDraft } from './launch.js';
-import { acceptDerivedWorkspaceConfigurations, autoConnectDraft, prepareConfigIdsDraft, provisionSwitchesDraft, refreshRackMetadata, refreshStorageLayoutDraft, workspaceCablingPayload, workspaceNetworkState } from './workspaceRefresh.js';
+import { acceptDerivedWorkspaceConfigurations, autoConnectDraft, countManualCables, prepareConfigIdsDraft, provisionSwitchesDraft, refreshRackMetadata, refreshStorageLayoutDraft, workspaceCablingPayload, workspaceNetworkState } from './workspaceRefresh.js';
 
 export function inspectStorageWizard(rt: Runtime, handle: string, expectedWorkspaceRevision?: number) {
   const resolved = requireConfiguration(rt.sessions, handle, 'Storage wizard requires one configuration handle.');
@@ -401,13 +403,13 @@ export async function assignStorageNetwork(rt: Runtime, handle: string, opts: {
   ctx: RequestCtx;
 }): Promise<{ workspace: string; session: string; configurationId: string; revision: number;
   configurationRevision: number; selectedStorageNetwork: string; autoConnectRequired: boolean;
-  connectionCount?: number; connectionGraphStale: boolean }> {
+  connectionGraphStale: boolean } & Partial<AutoConnectSummary>> {
   const resolved = rt.sessions.resolveHandle(handle);
   if (resolved?.kind !== 'configuration') {
     throw new Error('Storage assignment requires a configuration handle from dcsc_session_list.');
   }
   const session = resolved.session;
-  let connectionCount: number | undefined;
+  let connected: AutoConnectSummary | undefined;
   await rt.sessions.transact(session.workspaceId, { expectedRevision: opts.expectedRevision, remoteApplied: true,
     actionHistory: updateHistoryFactory(session.configurationId) }, async (workspace) => {
     const draft = workspace.configurations.get(session.id);
@@ -433,7 +435,7 @@ export async function assignStorageNetwork(rt: Runtime, handle: string, opts: {
       workspace.serverState.selectedStorageNetwork = { ...assignments,
         [draft.configurationId]: parsed.configuration.selectedStorageNetwork };
     }
-    if (opts.autoConnect) connectionCount = (await autoConnectDraft(rt, workspace, opts.ctx)).connections.length;
+    if (opts.autoConnect) connected = summariseAutoConnect(await autoConnectDraft(rt, workspace, opts.ctx));
   });
   const workspace = rt.sessions.getWorkspace(session.id)!;
   return { workspace: workspace.id, session: session.id, configurationId: session.configurationId,
@@ -441,7 +443,7 @@ export async function assignStorageNetwork(rt: Runtime, handle: string, opts: {
     selectedStorageNetwork: String(session.raw.selectedStorageNetwork ?? ''),
     autoConnectRequired: opts.autoConnect !== true,
     connectionGraphStale: workspace.serverState.connectionGraphInvalidation !== undefined,
-    ...(connectionCount !== undefined ? { connectionCount } : {}) };
+    ...connected };
 }
 
 export async function addStorageNetwork(rt: Runtime, handle: string, opts: {
@@ -532,13 +534,13 @@ export async function reconfigureStorageNetwork(rt: Runtime, handle: string, opt
   name: string; changes: StorageNetworkChanges; expectedRevision: number;
   autoConnect?: boolean | undefined; ctx: RequestCtx;
 }): Promise<{ workspace: string; revision: number; storageNetworkCount: number;
-  connectionGraphStale: boolean; autoConnectRequired: boolean; connectionCount?: number;
-  retainedComponents: Array<Omit<DetachedStorageComponent, 'physicalIds'> & { physicalCount: number }> }> {
+  connectionGraphStale: boolean; autoConnectRequired: boolean;
+  retainedComponents: Array<Omit<DetachedStorageComponent, 'physicalIds'> & { physicalCount: number }> } & Partial<AutoConnectSummary>> {
   const workspace = rt.sessions.getWorkspace(handle);
   if (!workspace) throw new Error(`Workspace ${handle} not found.`);
   const transaction = { expectedRevision: opts.expectedRevision, remoteApplied: false,
     actionHistory: storageChangeHistoryFactory() };
-  let connectionCount: number | undefined;
+  let connected: AutoConnectSummary | undefined;
   let preferencesChanged = false;
   let retainedComponents: DetachedStorageComponent[] = [];
   await rt.sessions.transact(workspace.id, transaction, async draft => {
@@ -567,8 +569,10 @@ export async function reconfigureStorageNetwork(rt: Runtime, handle: string, opt
     }
     if (opts.autoConnect) {
       transaction.remoteApplied = true;
+      const manualCables = countManualCables(draft);
       await refreshStorageLayoutDraft(rt, draft, opts.ctx);
-      connectionCount = readConnectionGraph(draft.serverState).length;
+      connected = summariseAutoConnect({ connections: readConnectionGraph(draft.serverState),
+        removedManualCables: manualCables - countManualCables(draft) });
     }
   });
   return { workspace: workspace.id, revision: workspace.revision,
@@ -577,7 +581,7 @@ export async function reconfigureStorageNetwork(rt: Runtime, handle: string, opt
     autoConnectRequired: workspace.serverState.connectionGraphInvalidation !== undefined ||
       preferencesChanged && opts.autoConnect !== true,
     retainedComponents: retainedComponents.map(({ physicalIds, ...component }) => ({ ...component, physicalCount: physicalIds.length })),
-    ...(connectionCount !== undefined ? { connectionCount } : {}) };
+    ...connected };
 }
 
 export async function setNetworkPreferences(rt: Runtime, handle: string, opts: {
@@ -585,11 +589,11 @@ export async function setNetworkPreferences(rt: Runtime, handle: string, opts: {
   expectedRevision?: number | undefined;
   autoConnect?: boolean | undefined;
   ctx: RequestCtx;
-}): Promise<{ workspace: string; revision: number; selections: unknown[]; connectionCount?: number;
-  connectionGraphStale: boolean; autoConnectRequired: boolean }> {
+}): Promise<{ workspace: string; revision: number; selections: unknown[];
+  connectionGraphStale: boolean; autoConnectRequired: boolean } & Partial<AutoConnectSummary>> {
   const workspace = rt.sessions.getWorkspace(handle);
   if (!workspace) throw new Error(`Workspace ${handle} not found.`);
-  let connectionCount: number | undefined;
+  let connected: AutoConnectSummary | undefined;
   let preferencesChanged = false;
   const transaction = {
     expectedRevision: opts.expectedRevision,
@@ -623,7 +627,7 @@ export async function setNetworkPreferences(rt: Runtime, handle: string, opts: {
     }
     if (opts.autoConnect) {
       transaction.remoteApplied = true;
-      connectionCount = (await autoConnectDraft(rt, draft, opts.ctx)).connections.length;
+      connected = summariseAutoConnect(await autoConnectDraft(rt, draft, opts.ctx));
     } else if (preferencesChanged && draft.rackArea.length > 0 &&
         draft.solution.solutionMode === 'HPC and AI - Systems' &&
         readAutoConnectSettings(draft.serverState).autoAddSwitch === true) {
@@ -638,7 +642,7 @@ export async function setNetworkPreferences(rt: Runtime, handle: string, opts: {
     connectionGraphStale: workspace.serverState.connectionGraphInvalidation !== undefined,
     autoConnectRequired: workspace.serverState.connectionGraphInvalidation !== undefined ||
       preferencesChanged && opts.autoConnect !== true,
-    ...(connectionCount !== undefined ? { connectionCount } : {}) };
+    ...connected };
 }
 
 /** The Storage preference panel: definitions, which configurations use them, and hardware left behind by edits. */

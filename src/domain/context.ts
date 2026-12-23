@@ -50,6 +50,10 @@ export async function fetchSolutionModes(
   }));
 }
 
+export function lacksNetworkDesign(mode: SolutionModeInfo): boolean {
+  return mode.websiteFunctions?.['AutoConnection'] === false;
+}
+
 /** Picks the requested mode, or the first available, and builds the context. */
 export function toSolutionContext(
   modes: SolutionModeInfo[],
