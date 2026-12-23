@@ -158,6 +158,35 @@ describe('workspace export clone dependency/color consistency', () => {
     expect(configs.every(c => c.quantity === 1)).toBe(true);
   });
 
+  it.each([
+    ['General Purpose', ['only']],
+    ['HPC and AI - Systems', ['only', 'only__clone_1', 'only__clone_2']],
+  ])('gives a single-configuration export one physical copy per unit in %s', (solutionMode, configurationIds) => {
+    const workspace = workspaceWith(['only']);
+    const session = [...workspace.configurations.values()][0]!;
+    session.raw.quantity = 3;
+    const ids = ['only', 'only__clone_1', 'only__clone_2'];
+
+    for (const placement of [undefined, workspace.nonRackArea[0]!]) {
+      const exported = buildExportData({
+        raw: session.raw, config: session.reduced, ...(placement ? { placement } : {}),
+        solution: { solutionMode, masterSlices: ['GP'] }, fileTypes: ['XML'], validationMode: 'guided',
+      });
+      const info = exported.workspaceInformation as Record<string, unknown>;
+
+      expect((exported.workspace as Record<string, unknown>).nonRackArea).toEqual([
+        expect.objectContaining({ id: 'only', quantity: 3, originalIds: ids }),
+      ]);
+      expect((info.nonRackData as Array<Record<string, unknown>>).map(r => [r.id, r.quantity]))
+        .toEqual(ids.map(id => [id, 1]));
+      expect(info.cloneDependency).toEqual({ only: ids });
+      expect((exported.cloneDependencyColor as Record<string, Record<string, unknown>>).only)
+        .toMatchObject({ root: 'only', dependBy: ids });
+      expect((exported.configurations as Array<Record<string, unknown>>).map(c => c.id)).toEqual(configurationIds);
+    }
+    expect(session.raw.quantity).toBe(3);
+  });
+
   it('keeps genuinely independent singleton configurations independent', () => {
     const ids = ['first', 'second'];
     const workspace = workspaceWith(ids);
